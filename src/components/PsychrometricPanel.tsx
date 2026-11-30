@@ -34,9 +34,19 @@ function mapX(xKg: number): number {
   return CHART_H - PAD_B - Math.max(0, Math.min(1, ratio)) * (CHART_H - PAD_T - PAD_B);
 }
 
+interface HoverInfo {
+  t: number;
+  xG: number;
+  h: number;
+  svgX: number;
+  svgY: number;
+  pointLabel?: string;
+  pointColorClass?: string;
+}
+
 export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, result }) => {
   const { layer1 } = result;
-  const [hoverInfo, setHoverInfo] = useState<{ t: number; xG: number; h: number } | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
 
   // 상대습도 곡선 (20%, 40%, 60%, 80%, 100%)
   const rhCurves = useMemo(() => {
@@ -79,16 +89,72 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
 
   const handleSvgMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const svgX = ((e.clientX - rect.left) / rect.width) * CHART_W;
     const svgY = ((e.clientY - rect.top) / rect.height) * CHART_H;
     if (svgX < PAD_L || svgX > CHART_W - PAD_R || svgY < PAD_T || svgY > CHART_H - PAD_B) {
       setHoverInfo(null);
       return;
     }
+
+    // 주요 포인트(IN, OUT, TGT) 근접 시 해당 포인트에 스냅하여 정확한 상태값 표시
+    const keyPoints = [
+      {
+        label: '실내 (IN)',
+        colorClass: 'text-amber-300',
+        cx: ptIn.cx,
+        cy: ptIn.cy,
+        t: input.t_in,
+        xG: layer1.x_in * 1000,
+        h: layer1.h_in,
+      },
+      {
+        label: '외기 (OUT)',
+        colorClass: 'text-emerald-300',
+        cx: ptOut.cx,
+        cy: ptOut.cy,
+        t: input.t_out,
+        xG: layer1.x_out * 1000,
+        h: layer1.h_out,
+      },
+      {
+        label: '목표 (TGT)',
+        colorClass: 'text-sky-300',
+        cx: ptTarget.cx,
+        cy: ptTarget.cy,
+        t: input.t_target,
+        xG: layer1.x_target * 1000,
+        h: layer1.h_target,
+      },
+    ];
+
+    let nearest: (typeof keyPoints)[number] | null = null;
+    let bestDist = 13;
+    for (const kp of keyPoints) {
+      const dist = Math.hypot(svgX - kp.cx, svgY - kp.cy);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        nearest = kp;
+      }
+    }
+
+    if (nearest) {
+      setHoverInfo({
+        t: nearest.t,
+        xG: nearest.xG,
+        h: nearest.h,
+        svgX,
+        svgY,
+        pointLabel: nearest.label,
+        pointColorClass: nearest.colorClass,
+      });
+      return;
+    }
+
     const t = T_MIN + ((svgX - PAD_L) / (CHART_W - PAD_L - PAD_R)) * (T_MAX - T_MIN);
     const xG = X_MIN_G + ((CHART_H - PAD_B - svgY) / (CHART_H - PAD_T - PAD_B)) * (X_MAX_G - X_MIN_G);
     const { total } = calcEnthalpyKjKg(t, xG / 1000);
-    setHoverInfo({ t, xG, h: total });
+    setHoverInfo({ t, xG, h: total, svgX, svgY });
   };
 
   const deltaDir = layer1.delta_h > 0.2 ? '에너지 투입(가열/가습)' : layer1.delta_h < -0.2 ? '에너지 배출(냉각/제습)' : '목표 균형';
@@ -116,196 +182,237 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
       </div>
 
       {/* 습공기선도 SVG */}
-      <div className="relative bg-slate-50 border border-slate-200 rounded-md p-2">
-        <svg
-          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-          className="w-full h-auto cursor-crosshair select-none"
-          onMouseMove={handleSvgMove}
-          onMouseLeave={() => setHoverInfo(null)}
-        >
-          <defs>
-            <clipPath id="psychro-clip">
-              <rect
-                x={PAD_L}
-                y={PAD_T}
-                width={CHART_W - PAD_L - PAD_R}
-                height={CHART_H - PAD_T - PAD_B}
-              />
-            </clipPath>
-            <marker id="arrow-target" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
-            </marker>
-          </defs>
-
-          {/* 배경 그리드 */}
-          {[0, 10, 20, 30, 40].map((tTick) => (
-            <g key={`t-${tTick}`}>
-              <line
-                x1={mapT(tTick)}
-                y1={PAD_T}
-                x2={mapT(tTick)}
-                y2={CHART_H - PAD_B}
-                stroke="#e2e8f0"
-                strokeWidth="1"
-              />
-              <text
-                x={mapT(tTick)}
-                y={CHART_H - PAD_B + 14}
-                textAnchor="middle"
-                className="fill-slate-500 font-mono text-[10px]"
-              >
-                {tTick}°C
-              </text>
-            </g>
-          ))}
-          {[0, 10, 20, 30].map((xTick) => (
-            <g key={`x-${xTick}`}>
-              <line
-                x1={PAD_L}
-                y1={mapX(xTick / 1000)}
-                x2={CHART_W - PAD_R}
-                y2={mapX(xTick / 1000)}
-                stroke="#e2e8f0"
-                strokeWidth="1"
-              />
-              <text
-                x={PAD_L - 6}
-                y={mapX(xTick / 1000) + 3}
-                textAnchor="end"
-                className="fill-slate-500 font-mono text-[10px]"
-              >
-                {xTick}
-              </text>
-            </g>
-          ))}
-
-          {/* 축 제목 */}
-          <text x={(PAD_L + CHART_W - PAD_R) / 2} y={CHART_H - 4} textAnchor="middle" className="fill-slate-600 text-[10px] font-medium">
-            건구온도 t (°C)
-          </text>
-          <text
-            x={12}
-            y={(PAD_T + CHART_H - PAD_B) / 2}
-            textAnchor="middle"
-            transform={`rotate(-90, 12, ${(PAD_T + CHART_H - PAD_B) / 2})`}
-            className="fill-slate-600 text-[10px] font-medium"
+      <div className="bg-slate-50 border border-slate-200 rounded-md p-2">
+        <div className="relative">
+          <svg
+            viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+            className="w-full h-auto cursor-crosshair select-none block"
+            onMouseMove={handleSvgMove}
+            onMouseLeave={() => setHoverInfo(null)}
           >
-            절대습도비 x (g/kgDA)
-          </text>
-
-          <g clipPath="url(#psychro-clip)">
-            {/* 등엔탈피선 */}
-            {enthalpyLines.map((line) => (
-              <line
-                key={`h-${line.hVal}`}
-                x1={line.x1}
-                y1={line.y1}
-                x2={line.x2}
-                y2={line.y2}
-                stroke="#cbd5e1"
-                strokeWidth="0.8"
-                strokeDasharray="3 3"
-              />
-            ))}
-
-            {/* 상대습도 곡선 */}
-            {rhCurves.map((c) => (
-              <path
-                key={`rh-${c.rh}`}
-                d={c.d}
-                fill="none"
-                stroke={c.rh === 100 ? '#0284c7' : '#94a3b8'}
-                strokeWidth={c.rh === 100 ? 1.5 : 0.9}
-                strokeOpacity={c.rh === 100 ? 0.9 : 0.6}
-              />
-            ))}
-
-            {/* 실내 -> 목표 엔탈피 벡터 */}
-            <line
-              x1={ptIn.cx}
-              y1={ptIn.cy}
-              x2={ptTarget.cx}
-              y2={ptTarget.cy}
-              stroke="#2563eb"
-              strokeWidth="1.5"
-              strokeDasharray="4 2"
-              markerEnd="url(#arrow-target)"
-            />
-
-            {/* 실내 -> 이슬점 수평선 */}
-            <line
-              x1={ptIn.cx}
-              y1={ptIn.cy}
-              x2={ptDew.cx}
-              y2={ptDew.cy}
-              stroke="#0891b2"
-              strokeWidth="1"
-              strokeDasharray="2 2"
-            />
-            <circle cx={ptDew.cx} cy={ptDew.cy} r="3.5" fill="#fff" stroke="#0891b2" strokeWidth="1.5" />
-
-            {/* 외기(OUT) 상태점 */}
-            <circle cx={ptOut.cx} cy={ptOut.cy} r="5.5" fill="#059669" stroke="#fff" strokeWidth="1.5" />
-            <text x={ptOut.cx + 8} y={ptOut.cy - 6} className="fill-emerald-800 font-mono text-[10px] font-bold">
-              OUT ({layer1.h_out.toFixed(1)})
-            </text>
-
-            {/* 목표(TARGET) 상태점 */}
-            <rect
-              x={ptTarget.cx - 4.5}
-              y={ptTarget.cy - 4.5}
-              width="9"
-              height="9"
-              fill="#2563eb"
-              stroke="#fff"
-              strokeWidth="1.5"
-            />
-            <text x={ptTarget.cx + 8} y={ptTarget.cy + 11} className="fill-blue-800 font-mono text-[10px] font-bold">
-              TGT ({layer1.h_target.toFixed(1)})
-            </text>
-
-            {/* 실내(IN) 상태점 */}
-            <circle cx={ptIn.cx} cy={ptIn.cy} r="6" fill="#d97706" stroke="#fff" strokeWidth="1.5" />
-            <text x={ptIn.cx + 8} y={ptIn.cy + 3} className="fill-amber-900 font-mono text-[10px] font-bold">
-              IN ({layer1.h_in.toFixed(1)})
-            </text>
-
-            {/* 마우스 호버 크로스헤어 */}
-            {hoverInfo && (
-              <g>
-                <line
-                  x1={mapT(hoverInfo.t)}
-                  y1={PAD_T}
-                  x2={mapT(hoverInfo.t)}
-                  y2={CHART_H - PAD_B}
-                  stroke="#64748b"
-                  strokeWidth="0.7"
-                  strokeDasharray="2 2"
+            <defs>
+              <clipPath id="psychro-clip">
+                <rect
+                  x={PAD_L}
+                  y={PAD_T}
+                  width={CHART_W - PAD_L - PAD_R}
+                  height={CHART_H - PAD_T - PAD_B}
                 />
+              </clipPath>
+              <marker id="arrow-target" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+              </marker>
+            </defs>
+
+            {/* 배경 그리드 */}
+            {[0, 10, 20, 30, 40].map((tTick) => (
+              <g key={`t-${tTick}`}>
+                <line
+                  x1={mapT(tTick)}
+                  y1={PAD_T}
+                  x2={mapT(tTick)}
+                  y2={CHART_H - PAD_B}
+                  stroke="#e2e8f0"
+                  strokeWidth="1"
+                />
+                <text
+                  x={mapT(tTick)}
+                  y={CHART_H - PAD_B + 14}
+                  textAnchor="middle"
+                  className="fill-slate-500 font-mono text-[10px]"
+                >
+                  {tTick}°C
+                </text>
+              </g>
+            ))}
+            {[0, 10, 20, 30].map((xTick) => (
+              <g key={`x-${xTick}`}>
                 <line
                   x1={PAD_L}
-                  y1={mapX(hoverInfo.xG / 1000)}
+                  y1={mapX(xTick / 1000)}
                   x2={CHART_W - PAD_R}
-                  y2={mapX(hoverInfo.xG / 1000)}
-                  stroke="#64748b"
-                  strokeWidth="0.7"
-                  strokeDasharray="2 2"
+                  y2={mapX(xTick / 1000)}
+                  stroke="#e2e8f0"
+                  strokeWidth="1"
                 />
+                <text
+                  x={PAD_L - 6}
+                  y={mapX(xTick / 1000) + 3}
+                  textAnchor="end"
+                  className="fill-slate-500 font-mono text-[10px]"
+                >
+                  {xTick}
+                </text>
               </g>
-            )}
-          </g>
+            ))}
 
-          {/* 플롯 테두리 */}
-          <rect
-            x={PAD_L}
-            y={PAD_T}
-            width={CHART_W - PAD_L - PAD_R}
-            height={CHART_H - PAD_T - PAD_B}
-            fill="none"
-            stroke="#cbd5e1"
-            strokeWidth="1"
-          />
-        </svg>
+            {/* 축 제목 */}
+            <text x={(PAD_L + CHART_W - PAD_R) / 2} y={CHART_H - 4} textAnchor="middle" className="fill-slate-600 text-[10px] font-medium">
+              건구온도 t (°C)
+            </text>
+            <text
+              x={12}
+              y={(PAD_T + CHART_H - PAD_B) / 2}
+              textAnchor="middle"
+              transform={`rotate(-90, 12, ${(PAD_T + CHART_H - PAD_B) / 2})`}
+              className="fill-slate-600 text-[10px] font-medium"
+            >
+              절대습도비 x (g/kgDA)
+            </text>
+
+            <g clipPath="url(#psychro-clip)">
+              {/* 등엔탈피선 */}
+              {enthalpyLines.map((line) => (
+                <line
+                  key={`h-${line.hVal}`}
+                  x1={line.x1}
+                  y1={line.y1}
+                  x2={line.x2}
+                  y2={line.y2}
+                  stroke="#cbd5e1"
+                  strokeWidth="0.8"
+                  strokeDasharray="3 3"
+                />
+              ))}
+
+              {/* 상대습도 곡선 */}
+              {rhCurves.map((c) => (
+                <path
+                  key={`rh-${c.rh}`}
+                  d={c.d}
+                  fill="none"
+                  stroke={c.rh === 100 ? '#0284c7' : '#94a3b8'}
+                  strokeWidth={c.rh === 100 ? 1.5 : 0.9}
+                  strokeOpacity={c.rh === 100 ? 0.9 : 0.6}
+                />
+              ))}
+
+              {/* 실내 -> 목표 엔탈피 벡터 */}
+              <line
+                x1={ptIn.cx}
+                y1={ptIn.cy}
+                x2={ptTarget.cx}
+                y2={ptTarget.cy}
+                stroke="#2563eb"
+                strokeWidth="1.5"
+                strokeDasharray="4 2"
+                markerEnd="url(#arrow-target)"
+              />
+
+              {/* 실내 -> 이슬점 수평선 */}
+              <line
+                x1={ptIn.cx}
+                y1={ptIn.cy}
+                x2={ptDew.cx}
+                y2={ptDew.cy}
+                stroke="#0891b2"
+                strokeWidth="1"
+                strokeDasharray="2 2"
+              />
+              <circle cx={ptDew.cx} cy={ptDew.cy} r="3.5" fill="#fff" stroke="#0891b2" strokeWidth="1.5" />
+
+              {/* 외기(OUT) 상태점 */}
+              <circle cx={ptOut.cx} cy={ptOut.cy} r="5.5" fill="#059669" stroke="#fff" strokeWidth="1.5" />
+              <text x={ptOut.cx + 8} y={ptOut.cy - 6} className="fill-emerald-800 font-mono text-[10px] font-bold">
+                OUT ({layer1.h_out.toFixed(1)})
+              </text>
+
+              {/* 목표(TARGET) 상태점 */}
+              <rect
+                x={ptTarget.cx - 4.5}
+                y={ptTarget.cy - 4.5}
+                width="9"
+                height="9"
+                fill="#2563eb"
+                stroke="#fff"
+                strokeWidth="1.5"
+              />
+              <text x={ptTarget.cx + 8} y={ptTarget.cy + 11} className="fill-blue-800 font-mono text-[10px] font-bold">
+                TGT ({layer1.h_target.toFixed(1)})
+              </text>
+
+              {/* 실내(IN) 상태점 */}
+              <circle cx={ptIn.cx} cy={ptIn.cy} r="6" fill="#d97706" stroke="#fff" strokeWidth="1.5" />
+              <text x={ptIn.cx + 8} y={ptIn.cy + 3} className="fill-amber-900 font-mono text-[10px] font-bold">
+                IN ({layer1.h_in.toFixed(1)})
+              </text>
+
+              {/* 마우스 호버 크로스헤어 및 포인트 하이라이트 */}
+              {hoverInfo && (
+                <g>
+                  <line
+                    x1={mapT(hoverInfo.t)}
+                    y1={PAD_T}
+                    x2={mapT(hoverInfo.t)}
+                    y2={CHART_H - PAD_B}
+                    stroke="#64748b"
+                    strokeWidth="0.7"
+                    strokeDasharray="2 2"
+                  />
+                  <line
+                    x1={PAD_L}
+                    y1={mapX(hoverInfo.xG / 1000)}
+                    x2={CHART_W - PAD_R}
+                    y2={mapX(hoverInfo.xG / 1000)}
+                    stroke="#64748b"
+                    strokeWidth="0.7"
+                    strokeDasharray="2 2"
+                  />
+                  <circle
+                    cx={mapT(hoverInfo.t)}
+                    cy={mapX(hoverInfo.xG / 1000)}
+                    r={hoverInfo.pointLabel ? 9 : 3}
+                    fill={hoverInfo.pointLabel ? 'none' : '#0f172a'}
+                    stroke={hoverInfo.pointLabel ? '#0f172a' : '#fff'}
+                    strokeWidth={hoverInfo.pointLabel ? 1.5 : 1}
+                    strokeOpacity={hoverInfo.pointLabel ? 0.55 : 1}
+                  />
+                </g>
+              )}
+            </g>
+
+            {/* 플롯 테두리 */}
+            <rect
+              x={PAD_L}
+              y={PAD_T}
+              width={CHART_W - PAD_L - PAD_R}
+              height={CHART_H - PAD_T - PAD_B}
+              fill="none"
+              stroke="#cbd5e1"
+              strokeWidth="1"
+            />
+          </svg>
+
+          {/* 마우스 커서 추적 툴팁 */}
+          {hoverInfo && (
+            <div
+              className="pointer-events-none absolute z-20 rounded-md bg-slate-900/95 text-white px-2.5 py-1.5 shadow-lg border border-slate-700 text-[11px] leading-tight whitespace-nowrap"
+              style={{
+                left: `${(hoverInfo.svgX / CHART_W) * 100}%`,
+                top: `${(hoverInfo.svgY / CHART_H) * 100}%`,
+                transform: `translate(${hoverInfo.svgX > CHART_W * 0.56 ? 'calc(-100% - 10px)' : '10px'}, ${hoverInfo.svgY > CHART_H * 0.62 ? 'calc(-100% - 10px)' : '10px'})`,
+              }}
+            >
+              <div className={`font-semibold mb-1 ${hoverInfo.pointColorClass ?? 'text-slate-300'}`}>
+                {hoverInfo.pointLabel ?? '커서 좌표'}
+              </div>
+              <div className="font-mono tabular-nums space-y-0.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-400">X (온도 t)</span>
+                  <span className="font-semibold text-white">{hoverInfo.t.toFixed(1)} °C</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-400">Y (습도비 x)</span>
+                  <span className="font-semibold text-white">{hoverInfo.xG.toFixed(2)} g/kgDA</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-slate-400">엔탈피 h</span>
+                  <span className="font-semibold text-cyan-300">{hoverInfo.h.toFixed(1)} kJ/kg</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* 선도 하단 범례 및 호버 좌표 */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1.5 text-[11px] text-slate-600">
@@ -322,7 +429,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
           </div>
           <div className="font-mono text-[11px] text-slate-500 tabular-nums">
             {hoverInfo
-              ? `${hoverInfo.t.toFixed(1)}°C · x=${hoverInfo.xG.toFixed(1)}g/kg · h=${hoverInfo.h.toFixed(1)}kJ/kg`
+              ? `${hoverInfo.t.toFixed(1)}°C · x=${hoverInfo.xG.toFixed(2)}g/kgDA · h=${hoverInfo.h.toFixed(1)}kJ/kg`
               : `이슬점 t_dew ${layer1.t_dew_in_c.toFixed(1)}°C`}
           </div>
         </div>
