@@ -1,0 +1,6 @@
+{
+  "name": "엔탈피 공조 시뮬레이터",
+  "description": "1분 주기 센서 데이터와 9S-9P 목표치를 기반으로 습공기 엔탈피 진단(Layer 1), 공조 모드 및 안전 인터락(Layer 2), 스크린·천창 개도율(Layer 3)을 연산하는 온실 공조 시뮬레이터",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,442 @@
+import React, { useMemo, useState } from 'react';
+import {
+  EnvInput,
+  SimulationOutput,
+  calcEnthalpyKjKg,
+  calcHumidityRatio,
+} from '../engine/enthalpyEngine';
+
+interface PsychrometricPanelProps {
+  input: EnvInput;
+  result: SimulationOutput;
+}
+
+const CHART_W = 440;
+const CHART_H = 310;
+const PAD_L = 44;
+const PAD_R = 16;
+const PAD_T = 18;
+const PAD_B = 34;
+
+const T_MIN = 0;
+const T_MAX = 45;
+const X_MIN_G = 0;   // g/kgDA
+const X_MAX_G = 35;  // g/kgDA
+
+function mapT(t: number): number {
+  const ratio = (t - T_MIN) / (T_MAX - T_MIN);
+  return PAD_L + Math.max(0, Math.min(1, ratio)) * (CHART_W - PAD_L - PAD_R);
+}
+
+function mapX(xKg: number): number {
+  const xG = xKg * 1000;
+  const ratio = (xG - X_MIN_G) / (X_MAX_G - X_MIN_G);
+  return CHART_H - PAD_B - Math.max(0, Math.min(1, ratio)) * (CHART_H - PAD_T - PAD_B);
+}
+
+export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, result }) => {
+  const { layer1 } = result;
+  const [hoverInfo, setHoverInfo] = useState<{ t: number; xG: number; h: number } | null>(null);
+
+  // 상대습도 곡선 (20%, 40%, 60%, 80%, 100%)
+  const rhCurves = useMemo(() => {
+    const levels = [20, 40, 60, 80, 100];
+    return levels.map((rh) => {
+      const pts: string[] = [];
+      for (let t = T_MIN; t <= T_MAX; t += 1) {
+        const { x } = calcHumidityRatio(rh, t, layer1.p_local_hpa);
+        if (x * 1000 <= X_MAX_G + 2) {
+          pts.push(`${mapT(t).toFixed(1)},${mapX(x).toFixed(1)}`);
+        }
+      }
+      return { rh, d: pts.length > 1 ? `M ${pts.join(' L ')}` : '' };
+    });
+  }, [layer1.p_local_hpa]);
+
+  // 등엔탈피선 (20, 40, 60, 80, 100, 120 kJ/kgDA)
+  const enthalpyLines = useMemo(() => {
+    const levels = [20, 40, 60, 80, 100, 120];
+    return levels.map((hVal) => {
+      // h = 1.006*t + x*(2501 + 1.84*t) => x = (h - 1.006*t)/(2501 + 1.84*t)
+      const p1T = T_MIN;
+      const p1X = (hVal - 1.006 * p1T) / (2501 + 1.84 * p1T);
+      const p2T = hVal / 1.006;
+      const p2X = 0;
+      return {
+        hVal,
+        x1: mapT(p1T),
+        y1: mapX(p1X),
+        x2: mapT(Math.min(T_MAX, p2T)),
+        y2: mapX(p2T > T_MAX ? (hVal - 1.006 * T_MAX) / (2501 + 1.84 * T_MAX) : p2X),
+      };
+    });
+  }, []);
+
+  const ptIn = { cx: mapT(input.t_in), cy: mapX(layer1.x_in) };
+  const ptOut = { cx: mapT(input.t_out), cy: mapX(layer1.x_out) };
+  const ptTarget = { cx: mapT(input.t_target), cy: mapX(layer1.x_target) };
+  const ptDew = { cx: mapT(layer1.t_dew_in_c), cy: mapX(layer1.x_in) };
+
+  const handleSvgMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const svgX = ((e.clientX - rect.left) / rect.width) * CHART_W;
+    const svgY = ((e.clientY - rect.top) / rect.height) * CHART_H;
+    if (svgX < PAD_L || svgX > CHART_W - PAD_R || svgY < PAD_T || svgY > CHART_H - PAD_B) {
+      setHoverInfo(null);
+      return;
+    }
+    const t = T_MIN + ((svgX - PAD_L) / (CHART_W - PAD_L - PAD_R)) * (T_MAX - T_MIN);
+    const xG = X_MIN_G + ((CHART_H - PAD_B - svgY) / (CHART_H - PAD_T - PAD_B)) * (X_MAX_G - X_MIN_G);
+    const { total } = calcEnthalpyKjKg(t, xG / 1000);
+    setHoverInfo({ t, xG, h: total });
+  };
+
+  const deltaDir = layer1.delta_h > 0.2 ? '에너지 투입(가열/가습)' : layer1.delta_h < -0.2 ? '에너지 배출(냉각/제습)' : '목표 균형';
+
+  return (
+    <section
+      id="panel-psychrometric"
+      className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4"
+      aria-label="습공기선도 및 현열·잠열 게이지 패널"
+    >
+      {/* 헤더 */}
+      <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200">
+        <div>
+          <div className="text-[11px] font-medium text-slate-500">
+            패널 2 · 습공기 물성 및 엔탈피 진단
+          </div>
+          <h2 className="text-sm font-bold text-slate-900 mt-0.5">
+            습공기선도 (Psychrometric Chart)
+          </h2>
+        </div>
+        <div className="text-right font-mono text-xs text-slate-600 tabular-nums">
+          <div>P_local {layer1.p_local_hpa.toFixed(2)} hPa</div>
+          <div className="text-[11px] text-slate-400">고도 {input.altitude_m}m 보정</div>
+        </div>
+      </div>
+
+      {/* 습공기선도 SVG */}
+      <div className="relative bg-slate-50 border border-slate-200 rounded-md p-2">
+        <svg
+          viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+          className="w-full h-auto cursor-crosshair select-none"
+          onMouseMove={handleSvgMove}
+          onMouseLeave={() => setHoverInfo(null)}
+        >
+          <defs>
+            <clipPath id="psychro-clip">
+              <rect
+                x={PAD_L}
+                y={PAD_T}
+                width={CHART_W - PAD_L - PAD_R}
+                height={CHART_H - PAD_T - PAD_B}
+              />
+            </clipPath>
+            <marker id="arrow-target" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+            </marker>
+          </defs>
+
+          {/* 배경 그리드 */}
+          {[0, 10, 20, 30, 40].map((tTick) => (
+            <g key={`t-${tTick}`}>
+              <line
+                x1={mapT(tTick)}
+                y1={PAD_T}
+                x2={mapT(tTick)}
+                y2={CHART_H - PAD_B}
+                stroke="#e2e8f0"
+                strokeWidth="1"
+              />
+              <text
+                x={mapT(tTick)}
+                y={CHART_H - PAD_B + 14}
+                textAnchor="middle"
+                className="fill-slate-500 font-mono text-[10px]"
+              >
+                {tTick}°C
+              </text>
+            </g>
+          ))}
+          {[0, 10, 20, 30].map((xTick) => (
+            <g key={`x-${xTick}`}>
+              <line
+                x1={PAD_L}
+                y1={mapX(xTick / 1000)}
+                x2={CHART_W - PAD_R}
+                y2={mapX(xTick / 1000)}
+                stroke="#e2e8f0"
+                strokeWidth="1"
+              />
+              <text
+                x={PAD_L - 6}
+                y={mapX(xTick / 1000) + 3}
+                textAnchor="end"
+                className="fill-slate-500 font-mono text-[10px]"
+              >
+                {xTick}
+              </text>
+            </g>
+          ))}
+
+          {/* 축 제목 */}
+          <text x={(PAD_L + CHART_W - PAD_R) / 2} y={CHART_H - 4} textAnchor="middle" className="fill-slate-600 text-[10px] font-medium">
+            건구온도 t (°C)
+          </text>
+          <text
+            x={12}
+            y={(PAD_T + CHART_H - PAD_B) / 2}
+            textAnchor="middle"
+            transform={`rotate(-90, 12, ${(PAD_T + CHART_H - PAD_B) / 2})`}
+            className="fill-slate-600 text-[10px] font-medium"
+          >
+            절대습도비 x (g/kgDA)
+          </text>
+
+          <g clipPath="url(#psychro-clip)">
+            {/* 등엔탈피선 */}
+            {enthalpyLines.map((line) => (
+              <line
+                key={`h-${line.hVal}`}
+                x1={line.x1}
+                y1={line.y1}
+                x2={line.x2}
+                y2={line.y2}
+                stroke="#cbd5e1"
+                strokeWidth="0.8"
+                strokeDasharray="3 3"
+              />
+            ))}
+
+            {/* 상대습도 곡선 */}
+            {rhCurves.map((c) => (
+              <path
+                key={`rh-${c.rh}`}
+                d={c.d}
+                fill="none"
+                stroke={c.rh === 100 ? '#0284c7' : '#94a3b8'}
+                strokeWidth={c.rh === 100 ? 1.5 : 0.9}
+                strokeOpacity={c.rh === 100 ? 0.9 : 0.6}
+              />
+            ))}
+
+            {/* 실내 -> 목표 엔탈피 벡터 */}
+            <line
+              x1={ptIn.cx}
+              y1={ptIn.cy}
+              x2={ptTarget.cx}
+              y2={ptTarget.cy}
+              stroke="#2563eb"
+              strokeWidth="1.5"
+              strokeDasharray="4 2"
+              markerEnd="url(#arrow-target)"
+            />
+
+            {/* 실내 -> 이슬점 수평선 */}
+            <line
+              x1={ptIn.cx}
+              y1={ptIn.cy}
+              x2={ptDew.cx}
+              y2={ptDew.cy}
+              stroke="#0891b2"
+              strokeWidth="1"
+              strokeDasharray="2 2"
+            />
+            <circle cx={ptDew.cx} cy={ptDew.cy} r="3.5" fill="#fff" stroke="#0891b2" strokeWidth="1.5" />
+
+            {/* 외기(OUT) 상태점 */}
+            <circle cx={ptOut.cx} cy={ptOut.cy} r="5.5" fill="#059669" stroke="#fff" strokeWidth="1.5" />
+            <text x={ptOut.cx + 8} y={ptOut.cy - 6} className="fill-emerald-800 font-mono text-[10px] font-bold">
+              OUT ({layer1.h_out.toFixed(1)})
+            </text>
+
+            {/* 목표(TARGET) 상태점 */}
+            <rect
+              x={ptTarget.cx - 4.5}
+              y={ptTarget.cy - 4.5}
+              width="9"
+              height="9"
+              fill="#2563eb"
+              stroke="#fff"
+              strokeWidth="1.5"
+            />
+            <text x={ptTarget.cx + 8} y={ptTarget.cy + 11} className="fill-blue-800 font-mono text-[10px] font-bold">
+              TGT ({layer1.h_target.toFixed(1)})
+            </text>
+
+            {/* 실내(IN) 상태점 */}
+            <circle cx={ptIn.cx} cy={ptIn.cy} r="6" fill="#d97706" stroke="#fff" strokeWidth="1.5" />
+            <text x={ptIn.cx + 8} y={ptIn.cy + 3} className="fill-amber-900 font-mono text-[10px] font-bold">
+              IN ({layer1.h_in.toFixed(1)})
+            </text>
+
+            {/* 마우스 호버 크로스헤어 */}
+            {hoverInfo && (
+              <g>
+                <line
+                  x1={mapT(hoverInfo.t)}
+                  y1={PAD_T}
+                  x2={mapT(hoverInfo.t)}
+                  y2={CHART_H - PAD_B}
+                  stroke="#64748b"
+                  strokeWidth="0.7"
+                  strokeDasharray="2 2"
+                />
+                <line
+                  x1={PAD_L}
+                  y1={mapX(hoverInfo.xG / 1000)}
+                  x2={CHART_W - PAD_R}
+                  y2={mapX(hoverInfo.xG / 1000)}
+                  stroke="#64748b"
+                  strokeWidth="0.7"
+                  strokeDasharray="2 2"
+                />
+              </g>
+            )}
+          </g>
+
+          {/* 플롯 테두리 */}
+          <rect
+            x={PAD_L}
+            y={PAD_T}
+            width={CHART_W - PAD_L - PAD_R}
+            height={CHART_H - PAD_T - PAD_B}
+            fill="none"
+            stroke="#cbd5e1"
+            strokeWidth="1"
+          />
+        </svg>
+
+        {/* 선도 하단 범례 및 호버 좌표 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1.5 text-[11px] text-slate-600">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" /> 실내(IN)
+            </span>
+            <span className="inline-flex items-center gap-1 font-medium">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" /> 외기(OUT)
+            </span>
+            <span className="inline-flex items-center gap-1 font-medium">
+              <span className="w-2.5 h-2.5 bg-blue-600 inline-block" /> 목표(TGT)
+            </span>
+          </div>
+          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+            {hoverInfo
+              ? `${hoverInfo.t.toFixed(1)}°C · x=${hoverInfo.xG.toFixed(1)}g/kg · h=${hoverInfo.h.toFixed(1)}kJ/kg`
+              : `이슬점 t_dew ${layer1.t_dew_in_c.toFixed(1)}°C`}
+          </div>
+        </div>
+      </div>
+
+      {/* 3대 엔탈피 비교 카드 */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="bg-slate-50 border border-slate-200 rounded-md p-2.5">
+          <div className="text-[11px] text-slate-500">실내 h_in</div>
+          <div className="font-mono text-lg font-bold text-amber-700 tabular-nums mt-0.5">
+            {layer1.h_in.toFixed(2)}
+            <span className="text-[10px] font-normal text-slate-500 ml-1">kJ/kg</span>
+          </div>
+          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+            x={(layer1.x_in * 1000).toFixed(2)} g/kg
+          </div>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-md p-2.5">
+          <div className="text-[11px] text-slate-500">외기 h_out</div>
+          <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums mt-0.5">
+            {layer1.h_out.toFixed(2)}
+            <span className="text-[10px] font-normal text-slate-500 ml-1">kJ/kg</span>
+          </div>
+          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+            x={(layer1.x_out * 1000).toFixed(2)} g/kg
+          </div>
+        </div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-md p-2.5">
+          <div className="text-[11px] text-slate-500">목표 h_target</div>
+          <div className="font-mono text-lg font-bold text-blue-700 tabular-nums mt-0.5">
+            {layer1.h_target.toFixed(2)}
+            <span className="text-[10px] font-normal text-slate-500 ml-1">kJ/kg</span>
+          </div>
+          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+            RH목표 {layer1.rh_target.toFixed(1)}%
+          </div>
+        </div>
+      </div>
+
+      {/* 현열(ΔQ_s) / 잠열(ΔQ_l) 부하 분리 게이지 */}
+      <div className="border border-slate-200 rounded-md p-3 space-y-2.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-800">
+            총 엔탈피 차 Δh 및 현열·잠열 부하 비중
+          </span>
+          <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+            Δh = {layer1.delta_h >= 0 ? '+' : ''}{layer1.delta_h.toFixed(2)} kJ/kg
+          </span>
+        </div>
+
+        <div className="text-[11px] text-slate-500 flex items-center justify-between">
+          <span>방향: {deltaDir}</span>
+          <span className="font-mono tabular-nums">
+            (보고서 h_in - h_target = {layer1.enthalpy_diff_report >= 0 ? '+' : ''}{layer1.enthalpy_diff_report.toFixed(2)})
+          </span>
+        </div>
+
+        {/* 비중 스택 바 */}
+        <div className="w-full h-4 bg-slate-100 rounded overflow-hidden flex border border-slate-200">
+          <div
+            style={{ width: `${layer1.sensible_share_pct}%` }}
+            className="bg-amber-500 h-full transition-all duration-200"
+            title={`현열 부하 비중 ${layer1.sensible_share_pct}%`}
+          />
+          <div
+            style={{ width: `${layer1.latent_share_pct}%` }}
+            className="bg-cyan-600 h-full transition-all duration-200"
+            title={`잠열 부하 비중 ${layer1.latent_share_pct}%`}
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 text-xs pt-0.5">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-slate-700">
+              <span className="w-2.5 h-2.5 bg-amber-500 rounded-xs inline-block" />
+              현열 ΔQ_s
+            </span>
+            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+              {layer1.delta_qs >= 0 ? '+' : ''}{layer1.delta_qs.toFixed(2)} ({layer1.sensible_share_pct.toFixed(1)}%)
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-slate-700">
+              <span className="w-2.5 h-2.5 bg-cyan-600 rounded-xs inline-block" />
+              잠열 ΔQ_l
+            </span>
+            <span className="font-mono font-semibold text-slate-900 tabular-nums">
+              {layer1.delta_ql >= 0 ? '+' : ''}{layer1.delta_ql.toFixed(2)} ({layer1.latent_share_pct.toFixed(1)}%)
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* 추가 습공기 정밀 지표 테이블 */}
+      <div className="grid grid-cols-2 gap-2 text-xs border-t border-slate-200 pt-3">
+        <div className="flex justify-between">
+          <span className="text-slate-500">실내 VPD / 목표</span>
+          <span className="font-mono font-semibold text-slate-800 tabular-nums">
+            {layer1.vpd_in_kpa.toFixed(2)} / {input.vpd_target.toFixed(2)} kPa
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-500">이슬점 / 결로여유</span>
+          <span
+            className={`font-mono font-semibold tabular-nums ${
+              layer1.condensation_risk ? 'text-rose-600' : 'text-slate-800'
+            }`}
+          >
+            {layer1.t_dew_in_c.toFixed(1)}°C (Δ{layer1.dew_margin_c.toFixed(2)}°C)
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+};

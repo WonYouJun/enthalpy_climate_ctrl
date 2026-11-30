@@ -1,0 +1,988 @@
+/**
+ * enthalpyEngine.ts
+ * ---------------------------------------------------------------------------
+ * 기준 소스:
+ * 1) enthalpy_ventilation_engine.py (Python 엔진 코어)
+ * 2) 엔탈피_보고서.pdf (4.1. 엔탈피 기반 에너지 관리, Layer 1~3 및 통합 데이터 딕셔너리)
+ *
+ * 주요 보완 사항 (1:1 Python & 보고서 동기화):
+ * - 최우선 안전 인터락 분리: 강우(R) 시 천창 safety_cap = 0.0% 긴급 전폐(Rate Limit 무시 즉시 0%),
+ *   비강우 강풍(W, wind_speed >= 15.0) 시 천창 safety_cap = 15.0% 상한 제한.
+ * - 강풍(W) 시 스크린 무조건 0% 수축 제거: 진동 방지 텐션(15%) 및 한파·차광·보온 조건 유지.
+ * - Layer 2 (P1~P4) 금지 조합 강제 치환(Inhibit & Promote/Demote):
+ *   * AC-01: P1/P4 금지 → P3 [S1 / 0] 강제 조향 (S1 >= 45%, S2 = 0%)
+ *   * AC-09, AC-14: P4 이중 밀폐 금지 → P2 [0 / S2] 배습 가능 포지션 조향 (S1 = 0%, S2 >= 98.5%)
+ * - 야간(is_night) + 과습(x_in > x_target 또는 latent_excess) 시 Mode D(0% 밀폐) 대신 Mode C 분기.
+ * - Layer 1 (AC-01~AC-14) 분기 정교화(AC-14 도달 가능) 및 AC-04/AC-13/AC-11 고압 포그 활성화.
+ * - 강우/강풍(!severe_weather) 시 Mode A 자연환기 차단 및 고온·고습 시 Mode B 기계 냉방/제습 전환.
+ * - AC-05 등 미세 배습 상황 시 Mode A 10% 하한 강제 해제(1~5% 미세 개방 허용).
+ * - 실리(Sealy) 기계 냉방 경제성 정책(allow_mechanical_cooling / hvac_cooling_active) 및
+ *   6대 구동기 요약(actuators) + 권고 문구(advisory_message) 동기화.
+ */
+
+export interface EnvInput {
+  /** 실내 건구온도 (°C) - 표준코드: env_temp_dry */
+  t_in: number;
+  /** 실내 상대습도 (%) - 표준코드: env_rh */
+  rh_in: number;
+  /** 외기 건구온도 (°C) */
+  t_out: number;
+  /** 외기 상대습도 (%) */
+  rh_out: number;
+  /** 외부 일사량 (W/m²) - 보고서: solar_rad_out */
+  rad: number;
+  /** 외기 풍속 (m/s) */
+  wind_speed: number;
+  /** 강우 여부 (Layer 3 코드 R 트리거 -> 천창 0% 긴급 전폐) */
+  is_raining: boolean;
+  /** 9S-9P 목표 온도 (°C) */
+  t_target: number;
+  /** 9S-9P 목표 VPD (kPa) */
+  vpd_target: number;
+  /** 엽온 (°C, 미입력 시 t_in - 1.0 추정) - 표준코드: env_crop_temp */
+  t_leaf: number | null;
+  /** 실측 PPFD (umol/m²/s) */
+  ppfd: number | null;
+  /** 동적 광포화점 (umol/m²/s) */
+  dynamic_lsp: number;
+  /** 야간/보온 시간대(P8~P9 / P9~P3) 여부 */
+  is_night: boolean;
+  /** 실내 절대습도(x_in) 상한 초과 여부 (스크린 2 Micro-gap 판단) */
+  latent_excess: boolean;
+  /** 히트펌프 냉방/제습 수동·외부 가동 여부 */
+  hvac_cooling_active: boolean;
+  /** 온실 고도 (m, 텍사스 실리 기본 36m) */
+  altitude_m: number;
+  /** 직전 천창 개도율 (%) */
+  prev_vent_pct: number;
+  /** 1주기당 천창 최대 변화율 (%p, Rate Limit) */
+  max_vent_step_pct: number;
+  /** [보고서 확장 매핑] 맞바람/풍향 편향 감지 (Layer 3 코드 L) */
+  leeward_wind: boolean;
+  /** [보고서 확장 매핑] 일사 급증/스파이크 감지 (Layer 3 코드 S) */
+  rad_spike: boolean;
+  /** [보고서 확장 매핑] 실내 CO2 농도 (ppm) */
+  co2_in: number;
+  /** [보고서 확장 매핑] 엔탈피 비례대 p_band_h (kJ/kgDA, 기본 10.0) */
+  p_band_h: number;
+  /** [보고서 확장 매핑] 천창 물리 최대 개도 각도 (°deg, 기본 40°) */
+  vent_max_angle: number;
+  /** [보고서 확장 매핑] 일일 누적광량 DLI (mol/m²/d, 미입력 시 PPFD 기반 추정) */
+  dli_daily?: number;
+  /** 실리(Sealy) 경제성 정책: 기본 false(비상/수동 허용 시에만 기계식 냉방·칠러 가동) */
+  allow_mechanical_cooling?: boolean;
+}
+
+export interface Stage9SPreset {
+  id: string;
+  code: string;
+  label: string;
+  description: string;
+  t_offset: number;
+  vpd_target: number;
+}
+
+export interface Period9PPreset {
+  id: string;
+  code: string;
+  label: string;
+  timeRange: string;
+  t_base: number;
+  vpd_offset: number;
+  is_night: boolean;
+  dynamic_lsp: number;
+}
+
+export interface ScenarioPreset {
+  id: string;
+  name: string;
+  subtitle: string;
+  stageId: string;
+  periodId: string;
+  input: EnvInput;
+}
+
+export const STAGES_9S: Stage9SPreset[] = [
+  { id: 'S1', code: 'S1', label: 'S1 육묘·정식 초기', description: '활착 안정 및 고습 순화', t_offset: -0.5, vpd_target: 0.65 },
+  { id: 'S2', code: 'S2', label: 'S2 영양생장 초기', description: '줄기·엽면적 균형 발달', t_offset: 0.0, vpd_target: 0.80 },
+  { id: 'S3', code: 'S3', label: 'S3 영양생장 성기', description: '활발한 광합성 및 증산 유도', t_offset: 0.5, vpd_target: 0.90 },
+  { id: 'S4', code: 'S4', label: 'S4 화아분화·개화기', description: '수분 스트레스 및 결로 억제', t_offset: 0.0, vpd_target: 0.95 },
+  { id: 'S5', code: 'S5', label: 'S5 착과 초기', description: '초세 균형 및 생식생장 전환', t_offset: 0.5, vpd_target: 1.00 },
+  { id: 'S6', code: 'S6', label: 'S6 과실 비대기', description: '동화산물 전류 극대화', t_offset: 1.0, vpd_target: 1.05 },
+  { id: 'S7', code: 'S7', label: 'S7 착색·성숙기', description: '당도 향상 및 배꼽썩음 방어', t_offset: 0.5, vpd_target: 1.10 },
+  { id: 'S8', code: 'S8', label: 'S8 봄철 피크 다수확기', description: '텍사스 Sealy 표준 피크 설정', t_offset: 0.0, vpd_target: 1.00 },
+  { id: 'S9', code: 'S9', label: 'S9 하계 고온·휴작 전환', description: '고온기 엽온 및 탈진 방어', t_offset: 1.5, vpd_target: 1.15 },
+];
+
+export const PERIODS_9P: Period9PPreset[] = [
+  { id: 'P1', code: 'P1', label: 'P1 심야 최저보온', timeRange: '00:00~04:00', t_base: 17.5, vpd_offset: -0.35, is_night: true, dynamic_lsp: 600 },
+  { id: 'P2', code: 'P2', label: 'P2 일출 전 예열', timeRange: '04:00~06:30', t_base: 19.0, vpd_offset: -0.25, is_night: true, dynamic_lsp: 800 },
+  { id: 'P3', code: 'P3', label: 'P3 일출·기공 개방', timeRange: '06:30~08:30', t_base: 21.5, vpd_offset: -0.10, is_night: false, dynamic_lsp: 1000 },
+  { id: 'P4', code: 'P4', label: 'P4 오전 승온기', timeRange: '08:30~10:30', t_base: 24.0, vpd_offset: 0.00, is_night: false, dynamic_lsp: 1150 },
+  { id: 'P5', code: 'P5', label: 'P5 오전 광합성 피크', timeRange: '10:30~13:30', t_base: 25.0, vpd_offset: 0.05, is_night: false, dynamic_lsp: 1200 },
+  { id: 'P6', code: 'P6', label: 'P6 오후 고온 완충', timeRange: '13:30~16:30', t_base: 25.5, vpd_offset: 0.10, is_night: false, dynamic_lsp: 1200 },
+  { id: 'P7', code: 'P7', label: 'P7 일몰 전 동화전류', timeRange: '16:30~18:30', t_base: 22.5, vpd_offset: -0.05, is_night: false, dynamic_lsp: 950 },
+  { id: 'P8', code: 'P8', label: 'P8 야간 방열억제 전환', timeRange: '18:30~21:00', t_base: 19.5, vpd_offset: -0.20, is_night: true, dynamic_lsp: 700 },
+  { id: 'P9', code: 'P9', label: 'P9 야간 전류·휴식', timeRange: '21:00~24:00', t_base: 18.0, vpd_offset: -0.30, is_night: true, dynamic_lsp: 600 },
+];
+
+export const SCENARIO_PRESETS: ScenarioPreset[] = [
+  {
+    id: 'sealy_day_peak',
+    name: '텍사스 실리 주간 자연환기 (Mode A / AC-01)',
+    subtitle: 'h_out < h_in · x_out < x_in · 일사 780 W/m² · P3 차광+대환기',
+    stageId: 'S8',
+    periodId: 'P5',
+    input: {
+      t_in: 31.0,
+      rh_in: 75.0,
+      t_out: 29.0,
+      rh_out: 55.0,
+      rad: 780.0,
+      wind_speed: 4.5,
+      is_raining: false,
+      t_target: 25.0,
+      vpd_target: 1.0,
+      t_leaf: 30.0,
+      ppfd: 1350,
+      dynamic_lsp: 1200.0,
+      is_night: false,
+      latent_excess: false,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 15.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: false,
+      co2_in: 650,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
+    id: 'muggy_hvac',
+    name: '극한 고온다습 Muggy 공조 (Mode B / AC-02)',
+    subtitle: 'h_out >= h_in · 천창 0~5% 억제 + 히트펌프 냉방·응축 제습',
+    stageId: 'S9',
+    periodId: 'P6',
+    input: {
+      t_in: 33.5,
+      rh_in: 82.0,
+      t_out: 35.5,
+      rh_out: 74.0,
+      rad: 940.0,
+      wind_speed: 3.2,
+      is_raining: false,
+      t_target: 26.5,
+      vpd_target: 1.1,
+      t_leaf: 34.5,
+      ppfd: 1580,
+      dynamic_lsp: 1200.0,
+      is_night: false,
+      latent_excess: true,
+      hvac_cooling_active: true,
+      altitude_m: 36.0,
+      prev_vent_pct: 12.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: true,
+      co2_in: 520,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
+    id: 'severe_dry_fog_ac04',
+    name: '고온·건조 악성 밀폐 포그 (AC-04)',
+    subtitle: 'h_out >= h_in · VPD > 1.2 kPa · 이중 차광 밀폐 + 고압 포그 기화냉각',
+    stageId: 'S9',
+    periodId: 'P6',
+    input: {
+      t_in: 33.0,
+      rh_in: 35.0,
+      t_out: 36.0,
+      rh_out: 45.0,
+      rad: 920.0,
+      wind_speed: 4.0,
+      is_raining: false,
+      t_target: 26.5,
+      vpd_target: 1.15,
+      t_leaf: 33.5,
+      ppfd: 1610,
+      dynamic_lsp: 1200.0,
+      is_night: false,
+      latent_excess: false,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 8.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: false,
+      co2_in: 580,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
+    id: 'condensation_dehum_heat',
+    name: '저온·고습 결로 방어 난방 (Mode C / AC-09)',
+    subtitle: 't_leaf - t_dew < 1.5°C · P4 금지(P2 조향) · 외기 건조 천창 5% 배습',
+    stageId: 'S4',
+    periodId: 'P2',
+    input: {
+      t_in: 17.5,
+      rh_in: 91.0,
+      t_out: 14.0,
+      rh_out: 68.0,
+      rad: 90.0,
+      wind_speed: 2.8,
+      is_raining: false,
+      t_target: 19.0,
+      vpd_target: 0.7,
+      t_leaf: 16.5,
+      ppfd: 120,
+      dynamic_lsp: 800.0,
+      is_night: true,
+      latent_excess: true,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 0.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: false,
+      co2_in: 450,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
+    id: 'night_thermal_microgap',
+    name: '야간 보온 + 과습 Mode C 배습 전환',
+    subtitle: 'P9 야간 · x_in > x_target 시 Mode D 밀폐 차단 → Mode C 미세배습 + S2 98.5%',
+    stageId: 'S6',
+    periodId: 'P9',
+    input: {
+      t_in: 18.2,
+      rh_in: 84.0,
+      t_out: 4.0,
+      rh_out: 72.0,
+      rad: 0.0,
+      wind_speed: 3.5,
+      is_raining: false,
+      t_target: 18.5,
+      vpd_target: 0.75,
+      t_leaf: 17.6,
+      ppfd: 0,
+      dynamic_lsp: 600.0,
+      is_night: true,
+      latent_excess: true,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 4.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: false,
+      co2_in: 480,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
+    id: 'passive_dehum_ac05',
+    name: '적온·과습 패시브 미세 배습 (Mode A / AC-05)',
+    subtitle: 't_in ≈ t_target · x_out < x_in · 1~5% 미세 개방 허용',
+    stageId: 'S5',
+    periodId: 'P4',
+    input: {
+      t_in: 24.0,
+      rh_in: 85.0,
+      t_out: 22.5,
+      rh_out: 60.0,
+      rad: 560.0,
+      wind_speed: 3.0,
+      is_raining: false,
+      t_target: 24.0,
+      vpd_target: 1.0,
+      t_leaf: 23.5,
+      ppfd: 980,
+      dynamic_lsp: 1150.0,
+      is_night: false,
+      latent_excess: true,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 2.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: false,
+      co2_in: 620,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
+    id: 'storm_safety_interlock',
+    name: '강우·강풍 비상 안전 인터락 (RW)',
+    subtitle: '강우 R 천창 즉시 0% 전폐 + 강풍 W 텐션 유지 + 히트펌프 제습 전환',
+    stageId: 'S8',
+    periodId: 'P4',
+    input: {
+      t_in: 28.0,
+      rh_in: 78.0,
+      t_out: 24.0,
+      rh_out: 88.0,
+      rad: 320.0,
+      wind_speed: 17.5,
+      is_raining: true,
+      t_target: 24.0,
+      vpd_target: 1.0,
+      t_leaf: 27.0,
+      ppfd: 580,
+      dynamic_lsp: 1150.0,
+      is_night: false,
+      latent_excess: false,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 25.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: true,
+      rad_spike: false,
+      co2_in: 420,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+];
+
+// ============================================================================
+// 1. 습공기 물성 및 엔탈피 핵심 연산 함수 (고도 보정 포함)
+// ============================================================================
+
+/** 고도 보정 국소 대기압 (hPa): P_local = 1013.25 * (1 - 0.0065 * altitude_m / 288.15)^5.255 */
+export function calcLocalPressureHpa(altitudeM: number): number {
+  return 1013.25 * Math.pow(1.0 - (0.0065 * altitudeM) / 288.15, 5.255);
+}
+
+/** Tetens/Magnus 기반 포화수증기압 (hPa): e_s = 6.1078 * exp((17.27 * t) / (t + 237.3)) */
+export function calcSvpHpa(tempC: number): number {
+  return 6.1078 * Math.exp((17.27 * tempC) / (tempC + 237.3));
+}
+
+/** 실제 수증기압(hPa) 기반 이슬점 온도 (°C) */
+export function calcDewPointC(vpHpa: number): number {
+  const safeVp = Math.max(vpHpa, 1e-6);
+  const gamma = Math.log(safeVp / 6.1078);
+  return (237.3 * gamma) / (17.27 - gamma);
+}
+
+/** 절대습도비 x (kg/kgDA), VPD (kPa), 이슬점 (°C), 실제 수증기압 e (hPa) 산출 */
+export function calcHumidityRatio(
+  rhPct: number,
+  tempC: number,
+  pLocalHpa: number
+): { x: number; vpd_kpa: number; t_dew: number; e_hpa: number; es_hpa: number } {
+  const rhClamped = Math.max(1.0, Math.min(100.0, rhPct));
+  const esHpa = calcSvpHpa(tempC);
+  const eHpa = esHpa * (rhClamped / 100.0);
+  const x = 0.622 * (eHpa / Math.max(pLocalHpa - eHpa, 1.0));
+  const vpdKpa = Math.max(0.0, (esHpa - eHpa) / 10.0);
+  const tDew = calcDewPointC(eHpa);
+  return { x, vpd_kpa: vpdKpa, t_dew: tDew, e_hpa: eHpa, es_hpa: esHpa };
+}
+
+/** 습공기 엔탈피 h = 1.006*t + x*(2501 + 1.84*t) (kJ/kgDA) 및 현열/잠열 성분 반환 */
+export function calcEnthalpyKjKg(
+  tempC: number,
+  xKgKgda: number
+): { total: number; sensible: number; latent: number } {
+  const sensible = 1.006 * tempC;
+  const latent = xKgKgda * (2501.0 + 1.84 * tempC);
+  return { total: sensible + latent, sensible, latent };
+}
+
+/** 목표 온도와 목표 VPD로부터 목표 상대습도(%) 역산 */
+export function solveRhFromVpdKpa(tempC: number, vpdTargetKpa: number): number {
+  const svpKpa = calcSvpHpa(tempC) / 10.0;
+  if (svpKpa <= 1e-6) return 80.0;
+  const rh = (1.0 - vpdTargetKpa / svpKpa) * 100.0;
+  return Math.max(20.0, Math.min(98.0, rh));
+}
+
+/** 천창 개도율 변화율 제한(Rate Limit) 적용 */
+export function applyRateLimit(targetPct: number, prevPct: number, maxStep: number): number {
+  const delta = targetPct - prevPct;
+  if (Math.abs(delta) <= maxStep) {
+    return Math.round(targetPct * 10) / 10;
+  }
+  const sign = delta >= 0 ? 1 : -1;
+  return Math.round((prevPct + sign * maxStep) * 10) / 10;
+}
+
+function roundTo(val: number, decimals: number): number {
+  const f = Math.pow(10, decimals);
+  return Math.round(val * f) / f;
+}
+
+// ============================================================================
+// 2. 보고서 Layer 1 (AC-01~AC-14) / Layer 2 (P1~P4) / Layer 3 (N,R,W,L,S)
+//    및 통합 데이터 딕셔너리(Data Dictionary) 인터페이스
+// ============================================================================
+
+export interface ReportDataDictionary {
+  env_enthalpy_in: number;
+  env_enthalpy_out: number;
+  env_enthalpy_target: number;
+  /** 보고서 기준 엔탈피 편차 = h_in - h_target (양수: 배출 필요, 음수: 가온/가습 필요; delta_h = h_target - h_in과 부호 반대) */
+  env_enthalpy_diff: number;
+  env_temp_dry: number;
+  env_rh: number;
+  env_vpd: number;
+  env_crop_temp: number;
+  env_dli: number;
+  env_ach: number;
+  env_humidity_abs_in: number;
+  env_humidity_abs_out: number;
+  env_humidity_abs_target: number;
+  env_pressure_local: number;
+  env_vapor_pressure_kpa: number;
+  ctrl_layer1_code: string;
+  ctrl_layer2_code: 'P1' | 'P2' | 'P3' | 'P4';
+  ctrl_layer3_code: string;
+  ctrl_screen1_pos: number;
+  ctrl_screen2_pos: number;
+  ctrl_actuator_priority: number;
+}
+
+export interface ReportMappingResult {
+  layer1_code: string;
+  layer1_label: string;
+  layer2_code: 'P1' | 'P2' | 'P3' | 'P4';
+  layer2_label: string;
+  layer3_code: string;
+  layer3_label: string;
+  actuator_priority: number;
+  actuator_priority_label: string;
+  vent_base_pct: number;
+  vent_target_angle: number;
+  vent_leeward_pos: number;
+  vent_windward_pos: number;
+  ach: number;
+  fog_active: boolean;
+  circulation_fan_on: boolean;
+  screen_arbitration_note: string | null;
+  advisory_message: string;
+}
+
+export interface ActuatorStatusSummary {
+  vent_open_pct: number;
+  screen1_pct: number;
+  screen2_pct: number;
+  fog_pulse: boolean;
+  boiler_heating: boolean;
+  cooling_dehumidify: boolean;
+  cooling_dehumidify_mode: string;
+  advisory_message: string;
+}
+
+export interface SimulationOutput {
+  layer1: {
+    p_local_hpa: number;
+    h_in: number;
+    h_in_sensible: number;
+    h_in_latent: number;
+    h_out: number;
+    h_out_sensible: number;
+    h_out_latent: number;
+    h_target: number;
+    h_target_sensible: number;
+    h_target_latent: number;
+    /** Python 기준: Δh = h_target - h_in (양수면 에너지 투입 필요, 음수면 배출 필요) */
+    delta_h: number;
+    /** 보고서 표기 기준: env_enthalpy_diff = h_in - h_target */
+    enthalpy_diff_report: number;
+    delta_qs: number;
+    delta_ql: number;
+    sensible_share_pct: number;
+    latent_share_pct: number;
+    x_in: number;
+    x_out: number;
+    x_target: number;
+    rh_target: number;
+    vpd_in_kpa: number;
+    vpd_out_kpa: number;
+    t_dew_in_c: number;
+    t_leaf_c: number;
+    dew_margin_c: number;
+    e_in_hpa: number;
+    e_in_kpa: number;
+    can_cool_by_temp: boolean;
+    can_dehumidify: boolean;
+    enthalpy_favorable: boolean;
+    condensation_risk: boolean;
+    high_wind: boolean;
+    severe_weather: boolean;
+  };
+  layer2: {
+    mode: string;
+    mode_code: 'Mode A' | 'Mode B' | 'Mode C' | 'Mode D';
+    safety_overrides: string[];
+    heat_pump_on: boolean;
+    boiler_on: boolean;
+    mode_reason: string;
+  };
+  layer3: {
+    screen1_pct: number;
+    screen2_pct: number;
+    roof_vent_pct: number;
+    vent_safety_cap_pct: number;
+    sensible_req_pct: number;
+    latent_req_pct: number;
+    raw_vent_pct: number;
+    clamped_vent_pct: number;
+    rate_limited: boolean;
+    screen1_reason: string;
+    screen2_reason: string;
+  };
+  actuators: ActuatorStatusSummary;
+  report: ReportMappingResult;
+  data_dictionary: ReportDataDictionary;
+}
+
+function resolveReportLayer1(
+  inp: EnvInput,
+  hIn: number,
+  hOut: number,
+  hTarget: number,
+  xIn: number,
+  xTarget: number,
+  enthalpyFavorable: boolean,
+  canDehumidify: boolean,
+  condensationRisk: boolean,
+  severeWeather: boolean,
+  vpdIn: number
+): { code: string; label: string } {
+  const highTemp = inp.t_in > inp.t_target + 0.5;
+  const lowTemp = inp.t_in < inp.t_target - 0.5;
+  const highHum = xIn > xTarget * 1.03 || inp.latent_excess;
+  const lowHum = xIn < xTarget * 0.95 || vpdIn > Math.max(1.2, inp.vpd_target + 0.15);
+
+  if (lowTemp && highHum && severeWeather) {
+    return { code: 'AC-10', label: '저온·다습 혹한악천후 (폭설/비)' };
+  }
+  if (lowTemp && highHum && !condensationRisk && Math.abs(hIn - hTarget) <= 4.0) {
+    return { code: 'AC-14', label: '저온·과습 왜곡 (등엔탈피 배습)' };
+  }
+  if (condensationRisk || (lowTemp && highHum)) {
+    return { code: 'AC-09', label: '저온·다습 (결로 방어 H&V)' };
+  }
+
+  if (lowTemp && lowHum) {
+    if (!severeWeather && inp.t_out > inp.t_in && hOut > hIn) {
+      return { code: 'AC-07', label: '저온·건조 (자연 승온 환기)' };
+    }
+    return { code: 'AC-08', label: '저온·건조 혹한 (보온 난방)' };
+  }
+
+  if (highTemp && highHum) {
+    return !severeWeather && enthalpyFavorable && canDehumidify
+      ? { code: 'AC-01', label: '고온·고습 (자연환기 가능)' }
+      : { code: 'AC-02', label: '고온·고습 피크 (기계냉방)' };
+  }
+
+  if (highTemp && lowHum) {
+    if (!enthalpyFavorable || severeWeather) {
+      return { code: 'AC-04', label: '고온·건조 악성 (밀폐 복합)' };
+    }
+    if (Math.abs(hIn - hTarget) <= 4.0 && vpdIn > inp.vpd_target + 0.25) {
+      return { code: 'AC-13', label: '고온·건조 왜곡 (등엔탈피 치환)' };
+    }
+    return { code: 'AC-03', label: '고온·건조 (등엔탈피 포그)' };
+  }
+
+  if (!highTemp && !lowTemp && highHum) {
+    return canDehumidify && !inp.is_raining
+      ? { code: 'AC-05', label: '적온·과습 (자연 패시브 배습)' }
+      : { code: 'AC-06', label: '적온·과습 침투 (밀폐 제습)' };
+  }
+  if (!highTemp && !lowTemp && lowHum) {
+    return { code: 'AC-11', label: '적온·건조 (순수 포그 가습)' };
+  }
+
+  if (lowTemp) {
+    return { code: 'AC-08', label: '저온·건조 혹한 (보온 난방)' };
+  }
+  if (highTemp) {
+    return !severeWeather && enthalpyFavorable
+      ? { code: 'AC-01', label: '고온·고습 (자연환기 가능)' }
+      : { code: 'AC-02', label: '고온·고습 피크 (기계냉방)' };
+  }
+
+  return { code: 'AC-12', label: '완전 이상 균형 (대기 Standby)' };
+}
+
+function resolveReportLayer2(screen1Pct: number, screen2Pct: number): { code: 'P1' | 'P2' | 'P3' | 'P4'; label: string } {
+  const s1On = screen1Pct > 0;
+  const s2On = screen2Pct > 0;
+  if (s1On && s2On) return { code: 'P4', label: 'P4 [S1 / S2] 태양광 차단 및 이중 보온' };
+  if (s1On && !s2On) return { code: 'P3', label: 'P3 [S1 / 0] 태양광 50% 차단 · 상부 배습' };
+  if (!s1On && s2On) return { code: 'P2', label: 'P2 [0 / S2] 산광 분산 및 보온·투습' };
+  return { code: 'P1', label: 'P1 [0 / 0] 자연광 투과 상태' };
+}
+
+function resolveReportLayer3(inp: EnvInput): { code: string; label: string } {
+  const r = inp.is_raining;
+  const w = inp.wind_speed >= 15.0;
+  const l = inp.leeward_wind;
+  const s = inp.rad_spike || inp.rad > 900;
+
+  if (!r && !w && !l && !s) return { code: 'N', label: 'N (Normal) 정상 기상' };
+  let code = '';
+  if (r) code += 'R';
+  if (w) code += 'W';
+  if (l && !w) code += 'L';
+  if (s) code += 'S';
+  if (!code) code = 'N';
+
+  if (r) return { code, label: `${code} (R 최우선: 강우 천창 0% 긴급 전폐)` };
+  if (w) return { code, label: `${code} (W 우선: 강풍 15% 상한 및 텐션 유지)` };
+  if (l && s) return { code: 'S/L', label: 'S/L (맞바람 풍하측 배기 + 차광 동시)' };
+  if (l) return { code: 'L', label: 'L (Leeward: 풍상측 폐쇄·풍하측 벤츄리 배기)' };
+  return { code: 'S', label: 'S (Spike: 일사 급증 피드포워드 차광)' };
+}
+
+// ============================================================================
+// 3. 통합 1스텝 시뮬레이션 실행 함수 (simulateStep)
+// ============================================================================
+
+export function simulateStep(inp: EnvInput): SimulationOutput {
+  const pLocal = calcLocalPressureHpa(inp.altitude_m);
+
+  const inProps = calcHumidityRatio(inp.rh_in, inp.t_in, pLocal);
+  const outProps = calcHumidityRatio(inp.rh_out, inp.t_out, pLocal);
+  const rhTarget = solveRhFromVpdKpa(inp.t_target, inp.vpd_target);
+  const targetProps = calcHumidityRatio(rhTarget, inp.t_target, pLocal);
+
+  const hIn = calcEnthalpyKjKg(inp.t_in, inProps.x);
+  const hOut = calcEnthalpyKjKg(inp.t_out, outProps.x);
+  const hTarget = calcEnthalpyKjKg(inp.t_target, targetProps.x);
+
+  const deltaH = hTarget.total - hIn.total;
+  const enthalpyDiffReport = hIn.total - hTarget.total;
+  const deltaQs = hTarget.sensible - hIn.sensible;
+  const deltaQl = hTarget.latent - hIn.latent;
+
+  const totalAbs = Math.abs(deltaQs) + Math.abs(deltaQl);
+  const sensibleSharePct = totalAbs > 1e-6 ? roundTo((Math.abs(deltaQs) / totalAbs) * 100.0, 1) : 50.0;
+  const latentSharePct = roundTo(100.0 - sensibleSharePct, 1);
+
+  const canCoolByTemp = inp.t_out < inp.t_in;
+  const canDehumidify = outProps.x < inProps.x;
+  const enthalpyFavorable = hOut.total < hIn.total;
+
+  const tLeaf = inp.t_leaf !== null ? inp.t_leaf : inp.t_in - 1.0;
+  const dewMarginC = tLeaf - inProps.t_dew;
+  const condensationRisk = dewMarginC < 1.5;
+  const highWind = inp.wind_speed >= 15.0;
+  const severeWeather = inp.is_raining || highWind;
+
+  const rLayer1 = resolveReportLayer1(
+    inp,
+    hIn.total,
+    hOut.total,
+    hTarget.total,
+    inProps.x,
+    targetProps.x,
+    enthalpyFavorable,
+    canDehumidify,
+    condensationRisk,
+    severeWeather,
+    inProps.vpd_kpa
+  );
+
+  const safetyOverrides: string[] = [];
+  if (inp.is_raining) {
+    safetyOverrides.push('RAIN_EMERGENCY_CLOSE_0PCT');
+  }
+  if (highWind) {
+    safetyOverrides.push('HIGH_WIND_CAP_15PCT');
+  }
+  if (condensationRisk) {
+    safetyOverrides.push('CONDENSATION_RISK_DEHUM_HEAT');
+  }
+
+  const nightOverHumid = inp.is_night && (inProps.x > targetProps.x || inp.latent_excess);
+  const needCoolingOrDehum = inp.t_in > inp.t_target || inProps.x > targetProps.x;
+  const mechCoolAllowed = Boolean(inp.hvac_cooling_active || inp.allow_mechanical_cooling);
+
+  let mode = '';
+  let modeCode: 'Mode A' | 'Mode B' | 'Mode C' | 'Mode D' = 'Mode A';
+  let heatPumpOn = false;
+  let boilerOn = false;
+  let modeReason = '';
+
+  if (condensationRisk || (inp.t_in < inp.t_target && inProps.x > targetProps.x) || nightOverHumid) {
+    mode = 'Mode C (저온·고습 제습 난방)';
+    modeCode = 'Mode C';
+    heatPumpOn = inp.is_raining || !canDehumidify;
+    boilerOn = true;
+    modeReason = condensationRisk
+      ? `결로 위험(여유 ${roundTo(dewMarginC, 2)}°C < 1.5°C) → 온수 가온 + ${!inp.is_raining && canDehumidify ? '외기 건조 미세 배습(5%)' : '기계(히트펌프) 제습'}`
+      : nightOverHumid
+        ? `야간 과습(x_in > x_target 또는 잠열 초과) → Mode D 밀폐 차단, Mode C 전환(${!inp.is_raining && canDehumidify ? '미세 배습' : '히트펌프 제습'} + 보온)`
+        : `저온(t_in < t_target)·과습 → 온수 난방 + ${!inp.is_raining && canDehumidify ? '천창 미세 개방(5%)' : '히트펌프 제습'}`;
+  } else if (inp.is_night) {
+    mode = 'Mode D (야간 보온·에너지 보존)';
+    modeCode = 'Mode D';
+    heatPumpOn = false;
+    boilerOn = inp.t_in < inp.t_target - 1.0;
+    modeReason = `야간 보온 시간대(과습 없음) → 천창 0% 밀폐·스크린 2 전개${boilerOn ? ' + 야간 온도 하한 보일러 가온' : ''}`;
+  } else if (!severeWeather && enthalpyFavorable && canDehumidify && needCoolingOrDehum) {
+    mode = 'Mode A (자연환기 냉각·제습)';
+    modeCode = 'Mode A';
+    heatPumpOn = false;
+    boilerOn = false;
+    modeReason = `안전 기상(!R/!W) · h_out(${roundTo(hOut.total, 1)}) < h_in(${roundTo(hIn.total, 1)}) · x_out < x_in 충족 → 히트펌프 OFF, 천창 자연환기`;
+  } else {
+    mode = 'Mode B (고온다습/Muggy 공조 냉방·응축 제습)';
+    modeCode = 'Mode B';
+    heatPumpOn = needCoolingOrDehum && mechCoolAllowed;
+    boilerOn = false;
+    modeReason = inp.is_raining
+      ? `강우(R) 인터락 천창 0% 전폐 → 자연환기 불가, ${heatPumpOn ? '기계 냉방·응축 제습 가동' : '대기(기계냉방 비허용)'}`
+      : highWind
+        ? `강풍(W) 인터락 자연환기 제한 → ${heatPumpOn ? '기계 냉방·응축 제습 전환' : '대기(기계냉방 비허용)'}`
+        : !enthalpyFavorable || !canDehumidify
+          ? `외기 불리(${!enthalpyFavorable ? 'h_out ≥ h_in' : 'x_out ≥ x_in'}) → 천창 0~5% 최소 유지 + ${heatPumpOn ? '기계 냉방·응축 제습' : '자연환기·차광 우선(칠러 보류)'}`
+          : '실내 목표 균형 구간 → 대기/최소 환기 유지';
+  }
+
+  const highLight = inp.rad > 700.0 || (inp.ppfd !== null && inp.ppfd > inp.dynamic_lsp) || inp.rad_spike;
+  let screen1Pct = 0.0;
+  let screen1Reason = '';
+
+  if (highLight) {
+    screen1Pct = inp.t_in >= 35.0 ? 100.0 : 45.0;
+    screen1Reason =
+      inp.t_in >= 35.0
+        ? `극고온(t_in ≥ 35°C) + 강광(Rad=${inp.rad} W/m²) → 100% 전면 차광`
+        : `일사/PPFD 임계 초과(Rad=${inp.rad} W/m², LSP=${inp.dynamic_lsp}) → 45% 반사 차광`;
+  } else if (inp.is_night && inp.t_out <= 5.0) {
+    screen1Pct = 100.0;
+    screen1Reason = `야간 한파(t_out=${inp.t_out}°C ≤ 5°C) → 이중 보온 보조 100% 전개`;
+  } else if (highWind) {
+    screen1Pct = 15.0;
+    screen1Reason = `강풍(W, ${inp.wind_speed.toFixed(1)} m/s) → 진동 방지 최소 텐션(15%) 유지`;
+  } else {
+    screen1Pct = 0.0;
+    screen1Reason = '차광/한파 조건 미해당 → 완전 개방(0%)';
+  }
+
+  let screen2Pct = 0.0;
+  let screen2Reason = '';
+  if (inp.is_night) {
+    const needMicroGap = inp.latent_excess || condensationRisk || inProps.x > targetProps.x;
+    screen2Pct = needMicroGap ? 98.5 : 100.0;
+    screen2Reason = needMicroGap
+      ? '야간 보온 + 과습/결로 방어 → 98.5% (1.5% Micro-gap 상부 배습)'
+      : '야간 보온 시간대 → 100% 보온 전개';
+  } else if (inp.rad >= 500.0 && inp.rad <= 700.0) {
+    screen2Pct = 100.0;
+    screen2Reason = `중광기 직달광(500~700 W/m², 현재 ${inp.rad} W/m²) → 100% 산광 전개`;
+  } else if (highWind) {
+    screen2Pct = 15.0;
+    screen2Reason = `강풍(W, ${inp.wind_speed.toFixed(1)} m/s) → 스크린 진동 방지 최소 텐션(15%) 유지`;
+  } else {
+    screen2Pct = 0.0;
+    screen2Reason = '주간 강광/약광 구간 → 배습 통로 확보를 위해 완전 개방(0%)';
+  }
+
+  let screenArbitrationNote: string | null = null;
+  if (rLayer1.code === 'AC-01') {
+    const changedS1 = screen1Pct < 45.0;
+    const changedS2 = screen2Pct > 0.0;
+    if (changedS1 || changedS2) {
+      screen1Pct = Math.max(screen1Pct, 45.0);
+      screen2Pct = 0.0;
+      screenArbitrationNote = 'AC-01 중재: P1·P4 금지 → P3[S1/0] 승격 (알루미늄 차광 + 상부 배습 통로 확보)';
+      screen1Reason += ' [AC-01 P3 승격]';
+      screen2Reason = 'AC-01 대류·배습 통로 확보를 위해 스크린 2 개방(0%) 강제 치환';
+    }
+  } else if (rLayer1.code === 'AC-09' || rLayer1.code === 'AC-14') {
+    const changedS1 = screen1Pct > 0.0;
+    const changedS2 = screen2Pct < 98.5;
+    if (changedS1 || changedS2) {
+      screen1Pct = 0.0;
+      screen2Pct = inp.latent_excess || condensationRisk || inProps.x > targetProps.x ? 98.5 : Math.max(screen2Pct, 98.5);
+      screenArbitrationNote = `${rLayer1.code} 중재: P4 이중 밀폐 금지 → P2[0/S2] 배습 포지션 조향 (S1=0%, S2=${screen2Pct}%)`;
+      screen1Reason = `${rLayer1.code} 상부 배습 통로 확보를 위해 스크린 1 개방(0%) 강제 치환`;
+      if (changedS2) {
+        screen2Reason = `${rLayer1.code} 결로·냉기 방어용 P2 고투습 보온(${screen2Pct}%) 조향`;
+      }
+    }
+  }
+
+  const sensibleReqPct = canCoolByTemp ? Math.max(0.0, Math.min(100.0, (inp.t_in - inp.t_target) * 20.0)) : 0.0;
+  let latentReqPct = canDehumidify
+    ? Math.max(0.0, Math.min(100.0, Math.max(0.0, (inProps.x - targetProps.x) * 10000.0)))
+    : 0.0;
+
+  if (modeCode === 'Mode C' && canDehumidify && !inp.is_raining && (condensationRisk || nightOverHumid)) {
+    latentReqPct = Math.max(latentReqPct, 3.0);
+  }
+
+  let rawVentPct = Math.max(sensibleReqPct, latentReqPct);
+
+  let safetyCap = 100.0;
+  if (inp.is_raining) {
+    safetyCap = 0.0;
+    rawVentPct = 0.0;
+  } else if (modeCode === 'Mode D') {
+    safetyCap = 0.0;
+    rawVentPct = 0.0;
+  } else if (highWind) {
+    safetyCap = heatPumpOn || inp.hvac_cooling_active ? 5.0 : 15.0;
+  } else if (heatPumpOn || inp.hvac_cooling_active) {
+    safetyCap = 5.0;
+  } else if (modeCode === 'Mode C') {
+    safetyCap = canDehumidify ? 5.0 : 0.0;
+  } else {
+    safetyCap = 100.0;
+  }
+
+  let clampedVentPct = Math.min(safetyCap, rawVentPct);
+
+  const isMicroDehum =
+    rLayer1.code === 'AC-05' ||
+    (!canCoolByTemp && canDehumidify) ||
+    (inp.t_in <= inp.t_target + 0.5 && inProps.x > targetProps.x);
+
+  if (modeCode === 'Mode A' && clampedVentPct > 0.0) {
+    const floorPct = isMicroDehum ? 1.0 : 10.0;
+    clampedVentPct = Math.max(floorPct, Math.min(safetyCap, clampedVentPct));
+  }
+
+  let finalVentPct = inp.is_raining
+    ? 0.0
+    : applyRateLimit(clampedVentPct, inp.prev_vent_pct, inp.max_vent_step_pct);
+
+  if (highWind) {
+    finalVentPct = Math.min(safetyCap, finalVentPct);
+  }
+  const rateLimited = !inp.is_raining && Math.abs(finalVentPct - clampedVentPct) > 0.05;
+
+  const rLayer2 = resolveReportLayer2(screen1Pct, screen2Pct);
+  const rLayer3 = resolveReportLayer3(inp);
+
+  const dryOrHighVpd =
+    inProps.vpd_kpa > Math.max(1.2, inp.vpd_target + 0.15) || inProps.x < targetProps.x * 0.95;
+  const fogEligibleState =
+    rLayer1.code === 'AC-03' ||
+    rLayer1.code === 'AC-04' ||
+    rLayer1.code === 'AC-11' ||
+    rLayer1.code === 'AC-13' ||
+    inProps.vpd_kpa > 1.2;
+
+  const fogActive =
+    !inp.is_night &&
+    !condensationRisk &&
+    !inp.is_raining &&
+    inp.rh_in < 80.0 &&
+    dryOrHighVpd &&
+    fogEligibleState;
+
+  let actuatorPriority = 2;
+  let actuatorPriorityLabel = '2순위: 천창 자연환기 (Free Cooling)';
+  if (heatPumpOn || inp.hvac_cooling_active) {
+    actuatorPriority = 5;
+    actuatorPriorityLabel = '5순위: 기계식 냉방/제습 (최후 수단)';
+  } else if (fogActive) {
+    actuatorPriority = 4;
+    actuatorPriorityLabel = '4순위: 고압 포그 등엔탈피 단열냉각';
+  } else if (screen2Pct > 0 && screen1Pct === 0) {
+    actuatorPriority = 3;
+    actuatorPriorityLabel = '3순위: 스크린 2 산광·보온 및 Micro-gap';
+  } else if (screen1Pct > 0) {
+    actuatorPriority = 1;
+    actuatorPriorityLabel = '1순위: 스크린 1 복사열 사전 차단 (Passive First)';
+  }
+
+  const ventBasePct =
+    !severeWeather && enthalpyFavorable && hIn.total > hTarget.total
+      ? Math.max(0, Math.min(100, ((hIn.total - hTarget.total) / Math.max(inp.p_band_h, 0.5)) * 100.0))
+      : 0;
+
+  const ventTargetAngle = inp.is_raining
+    ? 0.0
+    : roundTo((finalVentPct / 100.0) * inp.vent_max_angle, 1);
+
+  const ventLeewardPos = inp.is_raining ? 0.0 : finalVentPct;
+  const ventWindwardPos = inp.is_raining
+    ? 0.0
+    : highWind
+      ? roundTo(finalVentPct * 0.35, 1)
+      : inp.leeward_wind
+        ? roundTo(finalVentPct * 0.25, 1)
+        : finalVentPct;
+
+  const ach = inp.is_raining ? 0.0 : roundTo((finalVentPct / 100.0) * (6.0 + inp.wind_speed * 2.4), 1);
+
+  const estPpfd = inp.ppfd !== null ? inp.ppfd : inp.rad * 1.75;
+  const envDli =
+    inp.dli_daily !== undefined
+      ? roundTo(inp.dli_daily, 2)
+      : roundTo((estPpfd * 36000) / 1_000_000, 2);
+
+  const eInKpa = roundTo(inProps.e_hpa / 10.0, 3);
+
+  let coolingDehumidifyMode = 'NONE';
+  if (heatPumpOn) {
+    coolingDehumidifyMode = modeCode === 'Mode C' ? 'HEAT_PUMP_DEHUMIDIFY' : 'CHILLER_COOL_DEHUMIDIFY';
+  } else if (boilerOn && finalVentPct > 0) {
+    coolingDehumidifyMode = 'HEATING_AND_VENTING_DEHUMIDIFY';
+  } else if (boilerOn) {
+    coolingDehumidifyMode = 'BOILER_WARM_PASSIVE_SINK';
+  } else if (fogActive) {
+    coolingDehumidifyMode = 'ADIABATIC_FOG_COOLING';
+  } else if (finalVentPct > 0) {
+    coolingDehumidifyMode = inp.leeward_wind ? 'NATURAL_VENT_LEEWARD_ONLY' : 'NATURAL_VENT_EXHAUST';
+  } else if (modeCode === 'Mode B' && needCoolingOrDehum && !mechCoolAllowed) {
+    coolingDehumidifyMode = 'VENT_FIRST_DEFER_CHILLER';
+  } else {
+    coolingDehumidifyMode = 'STANDBY_0W';
+  }
+
+  const advisoryMessage =
+    `[권고:${rLayer1.code}-${rLayer2.code}-${rLayer3.code}] ` +
+    `천창 ${finalVentPct.toFixed(1)}% (풍하 ${ventLeewardPos.toFixed(1)}%/풍상 ${ventWindwardPos.toFixed(1)}%), ` +
+    `스크린1 ${screen1Pct.toFixed(0)}% / 스크린2 ${screen2Pct.toFixed(1)}%, ` +
+    `포그=${fogActive ? 'ON' : 'OFF'}, 보일러=${boilerOn ? 'ON' : 'OFF'}, ` +
+    `냉방/제습=${heatPumpOn ? 'ON' : 'OFF'}(${coolingDehumidifyMode})`;
+
+  const actuators: ActuatorStatusSummary = {
+    vent_open_pct: finalVentPct,
+    screen1_pct: screen1Pct,
+    screen2_pct: screen2Pct,
+    fog_pulse: fogActive,
+    boiler_heating: boilerOn,
+    cooling_dehumidify: heatPumpOn,
+    cooling_dehumidify_mode: coolingDehumidifyMode,
+    advisory_message: advisoryMessage,
+  };
+
+  const dataDictionary: ReportDataDictionary = {
+    env_enthalpy_in: roundTo(hIn.total, 2),
+    env_enthalpy_out: roundTo(hOut.total, 2),
+    env_enthalpy_target: roundTo(hTarget.total, 2),
+    env_enthalpy_diff: roundTo(enthalpyDiffReport, 2),
+    env_temp_dry: roundTo(inp.t_in, 2),
+    env_rh: roundTo(inp.rh_in, 1),
+    env_vpd: roundTo(inProps.vpd_kpa, 2),
+    env_crop_temp: roundTo(tLeaf, 2),
+    env_dli: envDli,
+    env_

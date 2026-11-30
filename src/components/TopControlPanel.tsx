@@ -1,0 +1,470 @@
+import React, { useState } from 'react';
+import { Play, Pause, StepForward, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  EnvInput,
+  SCENARIO_PRESETS,
+  STAGES_9S,
+  PERIODS_9P,
+} from '../engine/enthalpyEngine';
+
+interface TopControlPanelProps {
+  input: EnvInput;
+  selectedStageId: string;
+  selectedPeriodId: string;
+  activeScenarioId: string;
+  isAutoRunning: boolean;
+  cycleMinute: number;
+  onSelectScenario: (scenarioId: string) => void;
+  onSelectStagePeriod: (stageId: string, periodId: string) => void;
+  onChangeInput: (patch: Partial<EnvInput>) => void;
+  onStepMinute: () => void;
+  onToggleAutoRun: () => void;
+  onReset: () => void;
+}
+
+interface SliderRowProps {
+  label: string;
+  code: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit: string;
+  onChange: (val: number) => void;
+}
+
+function SliderControl({ label, code, value, min, max, step, unit, onChange }: SliderRowProps) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <label className="text-xs font-medium text-slate-700 truncate">
+          {label} <span className="font-mono text-[11px] text-slate-400">{code}</span>
+        </label>
+        <div className="flex items-baseline gap-1 shrink-0">
+          <input
+            type="number"
+            value={value}
+            min={min}
+            max={max}
+            step={step}
+            onChange={(e) => {
+              const parsed = parseFloat(e.target.value);
+              if (!Number.isNaN(parsed)) {
+                onChange(Math.max(min, Math.min(max, parsed)));
+              }
+            }}
+            aria-label={label}
+            className="w-16 text-right font-mono text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
+          />
+          <span className="font-mono text-[11px] text-slate-500 w-9">{unit}</span>
+        </div>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+      />
+    </div>
+  );
+}
+
+export const TopControlPanel: React.FC<TopControlPanelProps> = ({
+  input,
+  selectedStageId,
+  selectedPeriodId,
+  activeScenarioId,
+  isAutoRunning,
+  cycleMinute,
+  onSelectScenario,
+  onSelectStagePeriod,
+  onChangeInput,
+  onStepMinute,
+  onToggleAutoRun,
+  onReset,
+}) => {
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const currentStage = STAGES_9S.find((s) => s.id === selectedStageId) ?? STAGES_9S[7];
+  const currentPeriod = PERIODS_9P.find((p) => p.id === selectedPeriodId) ?? PERIODS_9P[4];
+
+  return (
+    <section
+      id="panel-inputs"
+      className="bg-white border border-slate-200 rounded-lg p-4 md:p-5"
+      aria-label="입력 및 9S-9P 프리셋 제어 패널"
+    >
+      {/* 상단 1행: 시나리오 프리셋 & 9S-9P 선택기 & 1분 주기 실행 컨트롤 */}
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-4 border-b border-slate-200">
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <div className="text-[11px] font-medium text-slate-500 tracking-wide">
+              패널 1 · 1분 주기 센서 입력 및 9S-9P 목표 설정
+            </div>
+            <h2 className="text-base font-bold text-slate-900 mt-0.5">
+              운전 시나리오 및 실시간 환경 입력
+            </h2>
+          </div>
+
+          <div className="h-7 w-px bg-slate-200 hidden sm:block" />
+
+          {/* 대표 시나리오 드롭다운 */}
+          <div className="flex flex-col gap-0.5">
+            <label htmlFor="scenario-select" className="text-[11px] text-slate-500">
+              표준 운전 시나리오 프리셋
+            </label>
+            <select
+              id="scenario-select"
+              value={activeScenarioId}
+              onChange={(e) => onSelectScenario(e.target.value)}
+              className="text-xs font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-blue-600"
+            >
+              {SCENARIO_PRESETS.map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.name}
+                </option>
+              ))}
+              {activeScenarioId === 'custom' && (
+                <option value="custom">사용자 수동 조정 (Custom)</option>
+              )}
+            </select>
+          </div>
+
+          {/* 9S 생육 단계 */}
+          <div className="flex flex-col gap-0.5">
+            <label htmlFor="stage-select" className="text-[11px] text-slate-500">
+              9S 생육 단계
+            </label>
+            <select
+              id="stage-select"
+              value={selectedStageId}
+              onChange={(e) => onSelectStagePeriod(e.target.value, selectedPeriodId)}
+              className="text-xs font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-blue-600"
+            >
+              {STAGES_9S.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 9P 일주기 시간대 */}
+          <div className="flex flex-col gap-0.5">
+            <label htmlFor="period-select" className="text-[11px] text-slate-500">
+              9P 일주기 구간
+            </label>
+            <select
+              id="period-select"
+              value={selectedPeriodId}
+              onChange={(e) => onSelectStagePeriod(selectedStageId, e.target.value)}
+              className="text-xs font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-blue-600"
+            >
+              {PERIODS_9P.map((pr) => (
+                <option key={pr.id} value={pr.id}>
+                  {pr.label} ({pr.timeRange})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* 우측: 1분 주기 시뮬레이션 실행 버튼 그룹 */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="text-xs text-slate-600 font-mono tabular-nums px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-md">
+            주기 T+{String(cycleMinute).padStart(3, '0')} min · {currentStage.code}-{currentPeriod.code}
+          </div>
+          <button
+            type="button"
+            onClick={onStepMinute}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <StepForward className="w-3.5 h-3.5" />
+            1분 스텝 진행
+          </button>
+          <button
+            type="button"
+            onClick={onToggleAutoRun}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              isAutoRunning
+                ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {isAutoRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            {isAutoRunning ? '자동 정지' : '자동 운전'}
+          </button>
+          <button
+            type="button"
+            onClick={onReset}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="초기 상태로 복원"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            초기화
+          </button>
+        </div>
+      </div>
+
+      {/* 9S-9P 요약 메타 행 (Zero-pill plain text) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs text-slate-500 border-b border-slate-100">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-slate-700">9S-9P 기준선:</span>
+          <span>{currentStage.label} ({currentStage.description})</span>
+          <span aria-hidden="true">·</span>
+          <span>{currentPeriod.label} ({currentPeriod.timeRange})</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono text-slate-700">
+            목표 {input.t_target.toFixed(1)}°C / VPD {input.vpd_target.toFixed(2)} kPa / LSP {input.dynamic_lsp} μmol
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 cursor-pointer whitespace-nowrap"
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          고급 물리·보정 파라미터 {showAdvanced ? '접기' : '펼치기'}
+          {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+
+      {/* 메인 센서 및 목표치 슬라이더 4열 그리드 */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 pt-4">
+        {/* 그룹 1: 실내 백엽상 센서 */}
+        <div className="space-y-3">
+          <div className="text-xs font-semibold text-slate-800 pb-1 border-b border-slate-200">
+            실내 백엽상 및 작물 센서
+          </div>
+          <SliderControl
+            label="실내 건구온도"
+            code="t_in"
+            value={input.t_in}
+            min={5}
+            max={45}
+            step={0.5}
+            unit="°C"
+            onChange={(v) => onChangeInput({ t_in: v })}
+          />
+          <SliderControl
+            label="실내 상대습도"
+            code="rh_in"
+            value={input.rh_in}
+            min={15}
+            max={99}
+            step={1}
+            unit="%"
+            onChange={(v) => onChangeInput({ rh_in: v })}
+          />
+          <SliderControl
+            label="실시간 엽온"
+            code="t_leaf"
+            value={input.t_leaf ?? Number((input.t_in - 1.0).toFixed(1))}
+            min={4}
+            max={46}
+            step={0.5}
+            unit="°C"
+            onChange={(v) => onChangeInput({ t_leaf: v })}
+          />
+        </div>
+
+        {/* 그룹 2: 외부 기상대 센서 */}
+        <div className="space-y-3">
+          <div className="text-xs font-semibold text-slate-800 pb-1 border-b border-slate-200">
+            외부 기상대 센서
+          </div>
+          <SliderControl
+            label="외기 건구온도"
+            code="t_out"
+            value={input.t_out}
+            min={-5}
+            max={45}
+            step={0.5}
+            unit="°C"
+            onChange={(v) => onChangeInput({ t_out: v })}
+          />
+          <SliderControl
+            label="외기 상대습도"
+            code="rh_out"
+            value={input.rh_out}
+            min={10}
+            max={99}
+            step={1}
+            unit="%"
+            onChange={(v) => onChangeInput({ rh_out: v })}
+          />
+          <SliderControl
+            label="외부 일사량"
+            code="rad"
+            value={input.rad}
+            min={0}
+            max={1200}
+            step={10}
+            unit="W/m²"
+            onChange={(v) => onChangeInput({ rad: v, ppfd: Math.round(v * 1.75) })}
+          />
+        </div>
+
+        {/* 그룹 3: 9S-9P 목표 및 풍속 */}
+        <div className="space-y-3">
+          <div className="text-xs font-semibold text-slate-800 pb-1 border-b border-slate-200">
+            9S-9P 목표 및 외기 풍속
+          </div>
+          <SliderControl
+            label="목표 온도"
+            code="t_target"
+            value={input.t_target}
+            min={12}
+            max={35}
+            step={0.5}
+            unit="°C"
+            onChange={(v) => onChangeInput({ t_target: v })}
+          />
+          <SliderControl
+            label="목표 VPD"
+            code="vpd_target"
+            value={input.vpd_target}
+            min={0.3}
+            max={2.0}
+            step={0.05}
+            unit="kPa"
+            onChange={(v) => onChangeInput({ vpd_target: v })}
+          />
+          <SliderControl
+            label="외기 풍속 (≥15 강풍)"
+            code="wind_speed"
+            value={input.wind_speed}
+            min={0}
+            max={25}
+            step={0.5}
+            unit="m/s"
+            onChange={(v) => onChangeInput({ wind_speed: v })}
+          />
+        </div>
+
+        {/* 그룹 4: 상태 플래그 & 직전 천창 개도율 */}
+        <div className="space-y-3">
+          <div className="text-xs font-semibold text-slate-800 pb-1 border-b border-slate-200">
+            운전 조건 플래그 및 변화율 기준
+          </div>
+          <SliderControl
+            label="직전 천창 개도율"
+            code="prev_vent_pct"
+            value={input.prev_vent_pct}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            onChange={(v) => onChangeInput({ prev_vent_pct: v })}
+          />
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={input.is_raining}
+                onChange={(e) => onChangeInput({ is_raining: e.target.checked })}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span className="truncate">강우 (R)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={input.is_night}
+                onChange={(e) => onChangeInput({ is_night: e.target.checked })}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span className="truncate">야간 (P8~P3)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={input.latent_excess}
+                onChange={(e) => onChangeInput({ latent_excess: e.target.checked })}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span className="truncate">잠열 상한 초과</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={input.hvac_cooling_active}
+                onChange={(e) => onChangeInput({ hvac_cooling_active: e.target.checked })}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span className="truncate">기계공조 강제</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* 접이식 고급 물리 및 보고서 확장 파라미터 */}
+      {showAdvanced && (
+        <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <SliderControl
+            label="설치 고도 (Sealy 36m)"
+            code="altitude_m"
+            value={input.altitude_m}
+            min={0}
+            max={2500}
+            step={10}
+            unit="m"
+            onChange={(v) => onChangeInput({ altitude_m: v })}
+          />
+          <SliderControl
+            label="실측 PPFD"
+            code="ppfd"
+            value={input.ppfd ?? Math.round(input.rad * 1.75)}
+            min={0}
+            max={2200}
+            step={20}
+            unit="μmol"
+            onChange={(v) => onChangeInput({ ppfd: v })}
+          />
+          <SliderControl
+            label="동적 광포화점"
+            code="dynamic_lsp"
+            value={input.dynamic_lsp}
+            min={400}
+            max={1800}
+            step={50}
+            unit="μmol"
+            onChange={(v) => onChangeInput({ dynamic_lsp: v })}
+          />
+          <SliderControl
+            label="천창 변화율 제한"
+            code="max_vent_step"
+            value={input.max_vent_step_pct}
+            min={1}
+            max={30}
+            step={1}
+            unit="%p"
+            onChange={(v) => onChangeInput({ max_vent_step_pct: v })}
+          />
+          <div className="flex flex-col justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={input.leeward_wind}
+                onChange={(e) => onChangeInput({ leeward_wind: e.target.checked })}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span>맞바람 비대칭 환기 (L)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
+              <input
+                type="checkbox"
+                checked={input.rad_spike}
+                onChange={(e) => onChangeInput({ rad_spike: e.target.checked })}
+                className="rounded border-slate-300 text-blue-600"
+              />
+              <span>일사 급증 스파이크 (S)</span>
+            </label>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
