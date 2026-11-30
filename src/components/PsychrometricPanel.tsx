@@ -162,7 +162,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
   return (
     <section
       id="panel-psychrometric"
-      className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4"
+      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4"
       aria-label="습공기선도 및 현열·잠열 게이지 패널"
     >
       {/* 헤더 */}

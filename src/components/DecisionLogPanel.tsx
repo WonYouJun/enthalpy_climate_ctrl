@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  XCircle,
   Wind,
   Droplets,
   Flame,
@@ -37,34 +36,55 @@ interface DecisionLogPanelProps {
 function ConditionRow({
   label,
   formula,
-  passed,
+  tone,
+  statusText,
   detail,
-  dangerWhenTrue = false,
 }: {
   label: string;
   formula: string;
-  passed: boolean;
+  tone: 'good' | 'warn' | 'danger';
+  statusText: string;
   detail: string;
-  dangerWhenTrue?: boolean;
 }) {
-  const isAlert = dangerWhenTrue && passed;
-  const Icon = isAlert ? AlertTriangle : passed ? CheckCircle2 : XCircle;
-  const toneClass = isAlert
-    ? 'text-rose-700'
-    : passed
-      ? 'text-emerald-700'
-      : 'text-slate-400';
+  const Icon = tone === 'good' ? CheckCircle2 : AlertTriangle;
+  const iconClass =
+    tone === 'danger'
+      ? 'text-rose-600'
+      : tone === 'warn'
+        ? 'text-amber-600'
+        : 'text-emerald-600';
+  const badgeClass =
+    tone === 'danger'
+      ? 'bg-rose-50 text-rose-700 border-rose-200'
+      : tone === 'warn'
+        ? 'bg-amber-50 text-amber-800 border-amber-200'
+        : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  const detailClass =
+    tone === 'danger'
+      ? 'text-rose-700'
+      : tone === 'warn'
+        ? 'text-amber-800'
+        : 'text-emerald-800';
 
   return (
-    <div className="flex items-center justify-between gap-2 py-1 border-b border-slate-100 last:border-b-0 text-xs">
+    <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 last:border-b-0 text-xs">
       <div className="flex items-center gap-1.5 min-w-0">
-        <Icon className={`w-3.5 h-3.5 shrink-0 ${toneClass}`} />
+        <Icon className={`w-3.5 h-3.5 shrink-0 ${iconClass}`} />
         <span className="font-medium text-slate-800 truncate">{label}</span>
-        <span className="font-mono text-[11px] text-slate-400 hidden sm:inline">{formula}</span>
+        <span className="font-mono text-[11px] text-slate-400 hidden sm:inline truncate">
+          {formula}
+        </span>
       </div>
-      <span className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${toneClass}`}>
-        {detail}
-      </span>
+      <div className="flex items-center gap-1.5 shrink-0">
+        <span
+          className={`text-[11px] font-semibold px-1.5 py-0.5 rounded border whitespace-nowrap ${badgeClass}`}
+        >
+          {statusText}
+        </span>
+        <span className={`font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap ${detailClass}`}>
+          {detail}
+        </span>
+      </div>
     </div>
   );
 }
@@ -90,7 +110,7 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
   return (
     <section
       id="panel-decision"
-      className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-3.5"
+      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-3.5"
       aria-label="Layer 1-2-3 판정 로그 및 설비 상태 패널"
     >
       {/* 헤더 */}
@@ -150,29 +170,32 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
         </div>
 
         <ConditionRow
-          label="엔탈피 유리"
-          formula="h_out < h_in"
-          passed={layer1.enthalpy_favorable}
+          label="엔탈피 유·불리"
+          formula="h_out vs h_in"
+          tone={layer1.enthalpy_favorable ? 'good' : 'warn'}
+          statusText={layer1.enthalpy_favorable ? '엔탈피 유리' : '엔탈피 불리'}
           detail={`${layer1.h_out.toFixed(1)} vs ${layer1.h_in.toFixed(1)} kJ/kg`}
         />
         <ConditionRow
-          label="환기 제습 가능"
-          formula="x_out < x_in"
-          passed={layer1.can_dehumidify}
+          label="환기 제습 유·불리"
+          formula="x_out vs x_in"
+          tone={layer1.can_dehumidify ? 'good' : 'warn'}
+          statusText={layer1.can_dehumidify ? '환기 제습 가능' : '환기 제습 불리'}
           detail={`${(layer1.x_out * 1000).toFixed(2)} vs ${(layer1.x_in * 1000).toFixed(2)} g/kg`}
         />
         <ConditionRow
-          label="온도 냉각 가능"
-          formula="t_out < t_in"
-          passed={layer1.can_cool_by_temp}
-          detail={`${input.t_out.toFixed(1)}°C vs ${input.t_in.toFixed(1)}°C`}
+          label="온도 냉각 유·불리"
+          formula="t_out vs t_in"
+          tone={layer1.can_cool_by_temp ? 'good' : 'warn'}
+          statusText={layer1.can_cool_by_temp ? '온도 냉각 가능' : '온도 냉각 불리'}
+          detail={`${input.t_out.toFixed(1)} vs ${input.t_in.toFixed(1)}°C`}
         />
         <ConditionRow
           label="결로 위험 경보"
-          formula="t_leaf - t_dew < 1.5°C"
-          passed={layer1.condensation_risk}
-          dangerWhenTrue
-          detail={`여유 ${layer1.dew_margin_c.toFixed(2)}°C (${layer1.condensation_risk ? '위험' : '안전'})`}
+          formula="t_leaf - t_dew vs 1.5°C"
+          tone={layer1.condensation_risk ? 'danger' : 'good'}
+          statusText={layer1.condensation_risk ? '결로위험 경보' : '결로 여유 양호'}
+          detail={`${layer1.dew_margin_c.toFixed(2)}°C`}
         />
 
         {layer1.enthalpy_favorable && !layer1.can_dehumidify && (

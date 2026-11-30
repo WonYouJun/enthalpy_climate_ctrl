@@ -148,7 +148,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   return (
     <section
       id="panel-inputs"
-      className="bg-white border border-slate-200 rounded-lg p-4 md:p-5"
+      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 md:p-5"
       aria-label="입력 및 9S-9P 프리셋 제어 패널"
     >
       {/* 상단 1행: 시나리오 프리셋 & 9S-9P 선택기 & 1분 주기 실행 컨트롤 */}

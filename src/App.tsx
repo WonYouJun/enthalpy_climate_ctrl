@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback, useRef, type MouseEvent } from 'react';
 import {
   EnvInput,
   OperatingFlagKey,
@@ -15,7 +15,6 @@ import { TopControlPanel } from './components/TopControlPanel';
 import { PsychrometricPanel } from './components/PsychrometricPanel';
 import { CycleLogEntry, DecisionLogPanel } from './components/DecisionLogPanel';
 import { GreenhouseCrossSection } from './components/GreenhouseCrossSection';
-import { PythonCodeModal } from './components/PythonCodeModal';
 
 const DEFAULT_SCENARIO = SCENARIO_PRESETS[0];
 
@@ -54,7 +53,36 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
 export default function App() {
   const [sim, setSim] = useState<SimState>(() => buildInitialSimState(DEFAULT_SCENARIO));
   const [isAutoRunning, setIsAutoRunning] = useState<boolean>(false);
-  const [showPythonModal, setShowPythonModal] = useState<boolean>(false);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  const scrollToPanel = useCallback((e: MouseEvent<HTMLAnchorElement>, panelId: string) => {
+    e.preventDefault();
+    const target = document.getElementById(panelId);
+    if (!target) return;
+
+    const headerHeight = headerRef.current?.getBoundingClientRect().height ?? 52;
+    const offset = headerHeight + 12;
+
+    // 내부 스크롤 컨테이너가 있는 경우 해당 컨테이너 기준으로 스크롤 이동
+    let scrollParent: HTMLElement | null = target.parentElement;
+    while (scrollParent && scrollParent !== document.body && scrollParent !== document.documentElement) {
+      const style = window.getComputedStyle(scrollParent);
+      const canScrollY =
+        (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+        scrollParent.scrollHeight > scrollParent.clientHeight;
+      if (canScrollY) {
+        const parentRect = scrollParent.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const nextTop = scrollParent.scrollTop + (targetRect.top - parentRect.top) - offset;
+        scrollParent.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+        return;
+      }
+      scrollParent = scrollParent.parentElement;
+    }
+
+    const targetTop = target.getBoundingClientRect().top + window.scrollY - offset;
+    window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  }, []);
 
   const result = useMemo(() => simulateStep(sim.input), [sim.input]);
 
@@ -217,51 +245,49 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* 상단 네비게이션 바 (3-Zone Top Bar Contract 준수) */}
-      <header className="bg-white border-b border-slate-200 px-4 md:px-6 py-3 flex items-center justify-between gap-8 sticky top-0 z-30">
+      {/* 상단 네비게이션 바 */}
+      <header
+        ref={headerRef}
+        className="bg-white border-b border-slate-200 px-4 md:px-6 py-3 flex items-center justify-between gap-4 sm:gap-8 sticky top-0 z-30"
+      >
         <a
           href="#panel-inputs"
+          onClick={(e) => scrollToPanel(e, 'panel-inputs')}
           className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
         >
           엔탈피 공조 시뮬레이터
         </a>
 
-        <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-600">
+        <nav className="flex items-center gap-3 sm:gap-6 text-xs font-medium text-slate-600 overflow-x-auto">
           <a
             href="#panel-inputs"
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            onClick={(e) => scrollToPanel(e, 'panel-inputs')}
+            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             입력·9S9P
           </a>
           <a
             href="#panel-psychrometric"
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            onClick={(e) => scrollToPanel(e, 'panel-psychrometric')}
+            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             습공기선도
           </a>
           <a
             href="#panel-decision"
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            onClick={(e) => scrollToPanel(e, 'panel-decision')}
+            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Layer 1~3 판정
+            Layer1~3 판정
           </a>
           <a
             href="#panel-cross-section"
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
+            onClick={(e) => scrollToPanel(e, 'panel-cross-section')}
+            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             온실 단면
           </a>
         </nav>
-
-        <div className="shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowPythonModal(true)}
-            className="px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Python 코드 보기
-          </button>
-        </div>
       </header>
 
       {/* 4패널 대시보드 메인 */}
@@ -297,8 +323,6 @@ export default function App() {
           </div>
         </div>
       </main>
-
-      <PythonCodeModal open={showPythonModal} onClose={() => setShowPythonModal(false)} />
     </div>
   );
 }

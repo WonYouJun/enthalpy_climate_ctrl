@@ -29,7 +29,7 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
   return (
     <section
       id="panel-cross-section"
-      className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-3.5"
+      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-3.5"
       aria-label="온실 단면 스크린 및 천창 개도율 시각화 패널"
     >
       {/* 헤더 */}
