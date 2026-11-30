@@ -2,6 +2,9 @@ import React, { useState } from 'react';
 import { Play, Pause, StepForward, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   EnvInput,
+  FlagControlStatus,
+  OperatingFlagKey,
+  OperatingFlagStatusMap,
   SCENARIO_PRESETS,
   STAGES_9S,
   PERIODS_9P,
@@ -9,6 +12,7 @@ import {
 
 interface TopControlPanelProps {
   input: EnvInput;
+  flagStatuses: OperatingFlagStatusMap;
   selectedStageId: string;
   selectedPeriodId: string;
   activeScenarioId: string;
@@ -17,6 +21,7 @@ interface TopControlPanelProps {
   onSelectScenario: (scenarioId: string) => void;
   onSelectStagePeriod: (stageId: string, periodId: string) => void;
   onChangeInput: (patch: Partial<EnvInput>) => void;
+  onToggleFlag: (flag: OperatingFlagKey, checked: boolean) => void;
   onStepMinute: () => void;
   onToggleAutoRun: () => void;
   onReset: () => void;
@@ -72,8 +77,57 @@ function SliderControl({ label, code, value, min, max, step, unit, onChange }: S
   );
 }
 
+interface FlagCheckboxProps {
+  label: string;
+  checked: boolean;
+  status: FlagControlStatus;
+  onToggle: (checked: boolean) => void;
+}
+
+function FlagCheckbox({ label, checked, status, onToggle }: FlagCheckboxProps) {
+  const isReleased = status === 'manual_released';
+  const isForced = status === 'manual_forced';
+
+  const containerClass = isReleased
+    ? 'bg-amber-50/80 border-amber-300 text-amber-900 hover:bg-amber-100/70'
+    : isForced
+      ? 'bg-indigo-50/70 border-indigo-300 text-indigo-950 hover:bg-indigo-100/70'
+      : checked
+        ? 'bg-blue-50/70 border-blue-200 text-slate-900 hover:bg-blue-100/60'
+        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100';
+
+  const badgeText = isReleased ? '[수동 해제]' : isForced ? '[수동]' : '[자동]';
+  const badgeClass = isReleased
+    ? 'text-amber-700 font-semibold'
+    : isForced
+      ? 'text-indigo-700 font-semibold'
+      : checked
+        ? 'text-blue-700 font-semibold'
+        : 'text-slate-400 font-medium';
+
+  return (
+    <label
+      className={`flex items-center justify-between gap-2 text-xs border rounded px-2.5 py-1.5 cursor-pointer transition-colors ${containerClass}`}
+    >
+      <span className="flex items-center gap-2 min-w-0">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => onToggle(e.target.checked)}
+          className="rounded border-slate-300 text-blue-600 shrink-0"
+        />
+        <span className="truncate font-medium">{label}</span>
+      </span>
+      <span className={`text-[11px] whitespace-nowrap shrink-0 ${badgeClass}`}>
+        {badgeText}
+      </span>
+    </label>
+  );
+}
+
 export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   input,
+  flagStatuses,
   selectedStageId,
   selectedPeriodId,
   activeScenarioId,
@@ -82,6 +136,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   onSelectScenario,
   onSelectStagePeriod,
   onChangeInput,
+  onToggleFlag,
   onStepMinute,
   onToggleAutoRun,
   onReset,
@@ -359,43 +414,31 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             unit="%"
             onChange={(v) => onChangeInput({ prev_vent_pct: v })}
           />
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={input.is_raining}
-                onChange={(e) => onChangeInput({ is_raining: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span className="truncate">강우 (R)</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={input.is_night}
-                onChange={(e) => onChangeInput({ is_night: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span className="truncate">야간 (P8~P3)</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={input.latent_excess}
-                onChange={(e) => onChangeInput({ latent_excess: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span className="truncate">잠열 상한 초과</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={input.hvac_cooling_active}
-                onChange={(e) => onChangeInput({ hvac_cooling_active: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span className="truncate">기계공조 강제</span>
-            </label>
+          <div className="space-y-1.5 pt-0.5">
+            <FlagCheckbox
+              label="강우 (R)"
+              checked={input.is_raining}
+              status={flagStatuses.is_raining}
+              onToggle={(checked) => onToggleFlag('is_raining', checked)}
+            />
+            <FlagCheckbox
+              label="야간 (P8~P3)"
+              checked={input.is_night}
+              status={flagStatuses.is_night}
+              onToggle={(checked) => onToggleFlag('is_night', checked)}
+            />
+            <FlagCheckbox
+              label="잠열 상한 초과"
+              checked={input.latent_excess}
+              status={flagStatuses.latent_excess}
+              onToggle={(checked) => onToggleFlag('latent_excess', checked)}
+            />
+            <FlagCheckbox
+              label="기계공조 강제"
+              checked={input.hvac_cooling_active}
+              status={flagStatuses.hvac_cooling_active}
+              onToggle={(checked) => onToggleFlag('hvac_cooling_active', checked)}
+            />
           </div>
         </div>
       </div>
@@ -444,24 +487,18 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             onChange={(v) => onChangeInput({ max_vent_step_pct: v })}
           />
           <div className="flex flex-col justify-between gap-2">
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={input.leeward_wind}
-                onChange={(e) => onChangeInput({ leeward_wind: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span>맞바람 비대칭 환기 (L)</span>
-            </label>
-            <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 cursor-pointer hover:bg-slate-100">
-              <input
-                type="checkbox"
-                checked={input.rad_spike}
-                onChange={(e) => onChangeInput({ rad_spike: e.target.checked })}
-                className="rounded border-slate-300 text-blue-600"
-              />
-              <span>일사 급증 스파이크 (S)</span>
-            </label>
+            <FlagCheckbox
+              label="맞바람 비대칭 환기 (L)"
+              checked={input.leeward_wind}
+              status={flagStatuses.leeward_wind}
+              onToggle={(checked) => onToggleFlag('leeward_wind', checked)}
+            />
+            <FlagCheckbox
+              label="일사 급증 스파이크 (S)"
+              checked={input.rad_spike}
+              status={flagStatuses.rad_spike}
+              onToggle={(checked) => onToggleFlag('rad_spike', checked)}
+            />
           </div>
         </div>
       )}

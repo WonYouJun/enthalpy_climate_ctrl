@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import {
   EnvInput,
+  OperatingFlagKey,
+  OperatingFlagOverrideMap,
+  OperatingFlagStatusMap,
   PERIODS_9P,
   SCENARIO_PRESETS,
   STAGES_9S,
   simulateStep,
+  syncOperatingFlags,
+  toggleOperatingFlag,
 } from './engine/enthalpyEngine';
 import { TopControlPanel } from './components/TopControlPanel';
 import { PsychrometricPanel } from './components/PsychrometricPanel';
@@ -14,24 +19,40 @@ import { PythonCodeModal } from './components/PythonCodeModal';
 
 const DEFAULT_SCENARIO = SCENARIO_PRESETS[0];
 
+const getPeriodIsNight = (periodId: string): boolean =>
+  Boolean(PERIODS_9P.find((p) => p.id === periodId)?.is_night);
+
 interface SimState {
   activeScenarioId: string;
   selectedStageId: string;
   selectedPeriodId: string;
   input: EnvInput;
+  flagOverrides: OperatingFlagOverrideMap;
+  flagStatuses: OperatingFlagStatusMap;
   cycleMinute: number;
   history: CycleLogEntry[];
 }
 
-export default function App() {
-  const [sim, setSim] = useState<SimState>({
-    activeScenarioId: DEFAULT_SCENARIO.id,
-    selectedStageId: DEFAULT_SCENARIO.stageId,
-    selectedPeriodId: DEFAULT_SCENARIO.periodId,
-    input: DEFAULT_SCENARIO.input,
+function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
+  const synced = syncOperatingFlags(
+    { ...scenario.input },
+    getPeriodIsNight(scenario.periodId),
+    {}
+  );
+  return {
+    activeScenarioId: scenario.id,
+    selectedStageId: scenario.stageId,
+    selectedPeriodId: scenario.periodId,
+    input: synced.nextInput,
+    flagOverrides: synced.nextOverrides,
+    flagStatuses: synced.statuses,
     cycleMinute: 0,
     history: [],
-  });
+  };
+}
+
+export default function App() {
+  const [sim, setSim] = useState<SimState>(() => buildInitialSimState(DEFAULT_SCENARIO));
   const [isAutoRunning, setIsAutoRunning] = useState<boolean>(false);
   const [showPythonModal, setShowPythonModal] = useState<boolean>(false);
 
@@ -41,14 +62,7 @@ export default function App() {
     const found = SCENARIO_PRESETS.find((s) => s.id === scenarioId);
     if (!found) return;
     setIsAutoRunning(false);
-    setSim({
-      activeScenarioId: found.id,
-      selectedStageId: found.stageId,
-      selectedPeriodId: found.periodId,
-      input: { ...found.input },
-      cycleMinute: 0,
-      history: [],
-    });
+    setSim(buildInitialSimState(found));
   };
 
   const handleSelectStagePeriod = (stageId: string, periodId: string) => {
@@ -61,27 +75,61 @@ export default function App() {
       Math.max(0.4, Math.min(1.6, stage.vpd_target + period.vpd_offset)).toFixed(2)
     );
 
-    setSim((prev) => ({
-      ...prev,
-      selectedStageId: stageId,
-      selectedPeriodId: periodId,
-      activeScenarioId: 'custom',
-      input: {
+    setSim((prev) => {
+      const patched: EnvInput = {
         ...prev.input,
         t_target: nextTargetTemp,
         vpd_target: nextTargetVpd,
-        is_night: period.is_night,
         dynamic_lsp: period.dynamic_lsp,
-      },
-    }));
+      };
+      const synced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
+      return {
+        ...prev,
+        selectedStageId: stageId,
+        selectedPeriodId: periodId,
+        activeScenarioId: 'custom',
+        input: synced.nextInput,
+        flagOverrides: synced.nextOverrides,
+        flagStatuses: synced.statuses,
+      };
+    });
   };
 
   const handleChangeInput = (patch: Partial<EnvInput>) => {
-    setSim((prev) => ({
-      ...prev,
-      activeScenarioId: 'custom',
-      input: { ...prev.input, ...patch },
-    }));
+    setSim((prev) => {
+      const merged: EnvInput = { ...prev.input, ...patch };
+      const synced = syncOperatingFlags(
+        merged,
+        getPeriodIsNight(prev.selectedPeriodId),
+        prev.flagOverrides
+      );
+      return {
+        ...prev,
+        activeScenarioId: 'custom',
+        input: synced.nextInput,
+        flagOverrides: synced.nextOverrides,
+        flagStatuses: synced.statuses,
+      };
+    });
+  };
+
+  const handleToggleFlag = (flag: OperatingFlagKey, checked: boolean) => {
+    setSim((prev) => {
+      const synced = toggleOperatingFlag(
+        prev.input,
+        getPeriodIsNight(prev.selectedPeriodId),
+        prev.flagOverrides,
+        flag,
+        checked
+      );
+      return {
+        ...prev,
+        activeScenarioId: 'custom',
+        input: synced.nextInput,
+        flagOverrides: synced.nextOverrides,
+        flagStatuses: synced.statuses,
+      };
+    });
   };
 
   const handleStepMinute = useCallback(() => {
@@ -128,17 +176,26 @@ export default function App() {
         boilerOn: stepRes.layer2.boiler_on,
       };
 
+      const steppedInput: EnvInput = {
+        ...prev.input,
+        t_in: nextTIn,
+        rh_in: nextRhIn,
+        t_leaf: nextTLeaf,
+        prev_vent_pct: stepRes.layer3.roof_vent_pct,
+      };
+      const synced = syncOperatingFlags(
+        steppedInput,
+        getPeriodIsNight(prev.selectedPeriodId),
+        prev.flagOverrides
+      );
+
       return {
         ...prev,
         cycleMinute: nextMinute,
         history: [entry, ...prev.history.slice(0, 29)],
-        input: {
-          ...prev.input,
-          t_in: nextTIn,
-          rh_in: nextRhIn,
-          t_leaf: nextTLeaf,
-          prev_vent_pct: stepRes.layer3.roof_vent_pct,
-        },
+        input: synced.nextInput,
+        flagOverrides: synced.nextOverrides,
+        flagStatuses: synced.statuses,
       };
     });
   }, []);
@@ -155,14 +212,7 @@ export default function App() {
     setIsAutoRunning(false);
     const base =
       SCENARIO_PRESETS.find((s) => s.id === sim.activeScenarioId) ?? DEFAULT_SCENARIO;
-    setSim({
-      activeScenarioId: base.id,
-      selectedStageId: base.stageId,
-      selectedPeriodId: base.periodId,
-      input: { ...base.input },
-      cycleMinute: 0,
-      history: [],
-    });
+    setSim(buildInitialSimState(base));
   };
 
   return (
@@ -219,6 +269,7 @@ export default function App() {
         {/* 패널 1 (상단): 입력 / 9S-9P 프리셋 및 슬라이더 */}
         <TopControlPanel
           input={sim.input}
+          flagStatuses={sim.flagStatuses}
           selectedStageId={sim.selectedStageId}
           selectedPeriodId={sim.selectedPeriodId}
           activeScenarioId={sim.activeScenarioId}
@@ -227,6 +278,7 @@ export default function App() {
           onSelectScenario={handleSelectScenario}
           onSelectStagePeriod={handleSelectStagePeriod}
           onChangeInput={handleChangeInput}
+          onToggleFlag={handleToggleFlag}
           onStepMinute={handleStepMinute}
           onToggleAutoRun={() => setIsAutoRunning((v) => !v)}
           onReset={handleReset}

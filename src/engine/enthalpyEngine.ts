@@ -71,6 +71,8 @@ export interface EnvInput {
   dli_daily?: number;
   /** 실리(Sealy) 경제성 정책: 기본 false(비상/수동 허용 시에만 기계식 냉방·칠러 가동) */
   allow_mechanical_cooling?: boolean;
+  /** UI 수동 해제 연동: 일사 급증 스파이크(S)가 재배사에 의해 수동 해제된 경우 true */
+  rad_spike_released?: boolean;
 }
 
 export interface Stage9SPreset {
@@ -645,7 +647,7 @@ function resolveReportLayer3(inp: EnvInput): { code: string; label: string } {
   const r = inp.is_raining;
   const w = inp.wind_speed >= 15.0;
   const l = inp.leeward_wind;
-  const s = inp.rad_spike || inp.rad > 900;
+  const s = inp.rad_spike || (inp.rad > 900 && !inp.rad_spike_released);
 
   if (!r && !w && !l && !s) return { code: 'N', label: 'N (Normal) 정상 기상' };
   let code = '';
@@ -1104,4 +1106,207 @@ export function simulateStep(inp: EnvInput): SimulationOutput {
     },
     data_dictionary: dataDictionary,
   };
+}
+
+// ============================================================================
+// 4. 운전 조건 플래그 자동 판정 및 재배사 수동 해제(Override) 동기화
+// ============================================================================
+
+export type OperatingFlagKey =
+  | 'is_raining'
+  | 'is_night'
+  | 'latent_excess'
+  | 'hvac_cooling_active'
+  | 'leeward_wind'
+  | 'rad_spike';
+
+export type FlagOverrideMode = 'released' | 'forced';
+export type FlagControlStatus = 'auto' | 'manual_released' | 'manual_forced';
+
+export type OperatingFlagMap = Record<OperatingFlagKey, boolean>;
+export type OperatingFlagOverrideMap = Partial<Record<OperatingFlagKey, FlagOverrideMode>>;
+export type OperatingFlagStatusMap = Record<OperatingFlagKey, FlagControlStatus>;
+
+export const OPERATING_FLAG_KEYS: OperatingFlagKey[] = [
+  'is_raining',
+  'is_night',
+  'latent_excess',
+  'hvac_cooling_active',
+  'leeward_wind',
+  'rad_spike',
+];
+
+export interface SyncedOperatingFlagsResult {
+  nextInput: EnvInput;
+  nextOverrides: OperatingFlagOverrideMap;
+  autoFlags: OperatingFlagMap;
+  statuses: OperatingFlagStatusMap;
+}
+
+/**
+ * 현재 환경 센서·시간대(9P)·엔탈피/습공기 물성 조건을 평가해 6개 운전 조건 플래그의 자동 판정값을 산출한다.
+ */
+export function evaluateAutoOperatingFlags(
+  inp: EnvInput,
+  periodIsNight?: boolean,
+  resolvedContext?: Partial<Pick<OperatingFlagMap, 'is_raining' | 'is_night'>>
+): OperatingFlagMap {
+  const pLocal = calcLocalPressureHpa(inp.altitude_m);
+  const inProps = calcHumidityRatio(inp.rh_in, inp.t_in, pLocal);
+  const outProps = calcHumidityRatio(inp.rh_out, inp.t_out, pLocal);
+  const rhTarget = solveRhFromVpdKpa(inp.t_target, inp.vpd_target);
+  const targetProps = calcHumidityRatio(rhTarget, inp.t_target, pLocal);
+
+  const hIn = calcEnthalpyKjKg(inp.t_in, inProps.x);
+  const hOut = calcEnthalpyKjKg(inp.t_out, outProps.x);
+
+  const tLeaf = inp.t_leaf !== null ? inp.t_leaf : inp.t_in - 1.0;
+  const dewMarginC = tLeaf - inProps.t_dew;
+  const condensationRisk = dewMarginC < 1.5;
+
+  const enthalpyFavorable = hOut.total < hIn.total;
+  const canDehumidify = outProps.x < inProps.x;
+
+  // 1) 강우 (R): 외기 고습(>= 88%) + 저일사(<= 500 W/m²) 조건
+  const autoRaining = inp.rh_out >= 88.0 && inp.rad <= 500.0;
+
+  // 2) 야간 (P8~P3): 9P 야간 구간(P8, P9, P1, P2) 또는 일사량 10 W/m² 이하
+  const autoNight = Boolean(periodIsNight) || inp.rad <= 10.0;
+
+  // 3) 잠열 상한 초과: 목표 대비 절대습도 초과(x_in > 1.03*x_target) & RH >= 80% 또는 결로 위험(< 1.5°C)
+  const autoLatentExcess =
+    (inProps.x > targetProps.x * 1.03 && inp.rh_in >= 80.0) || condensationRisk;
+
+  // 4) 맞바람 비대칭 환기 (L): 강풍/편향 풍속(>= 10.0 m/s)
+  const autoLeewardWind = inp.wind_speed >= 10.0;
+
+  // 5) 일사 급증 스파이크 (S): 일사 > 900 W/m² 또는 실측 PPFD가 동적 광포화점의 135% 초과
+  const autoRadSpike =
+    inp.rad > 900.0 || (inp.ppfd !== null && inp.ppfd > inp.dynamic_lsp * 1.35);
+
+  // 6) 기계공조 강제: 주간에 외기 환기 불리(h_out >= h_in & x_out >= x_in) + 고온·과습 축적 또는 강우 전폐 중 비상 고온·고습
+  const effectiveRaining = resolvedContext?.is_raining ?? autoRaining;
+  const effectiveNight = resolvedContext?.is_night ?? autoNight;
+  const autoHvac =
+    (!effectiveNight &&
+      !enthalpyFavorable &&
+      !canDehumidify &&
+      inp.t_in >= inp.t_target + 3.5 &&
+      inp.rh_in >= 75.0 &&
+      inProps.x > targetProps.x * 1.2) ||
+    (effectiveRaining && inp.t_in >= inp.t_target + 5.0 && inp.rh_in >= 85.0);
+
+  return {
+    is_raining: autoRaining,
+    is_night: autoNight,
+    latent_excess: autoLatentExcess,
+    hvac_cooling_active: autoHvac,
+    leeward_wind: autoLeewardWind,
+    rad_spike: autoRadSpike,
+  };
+}
+
+/**
+ * 자동 판정 결과와 재배사 수동 해제('released')/수동 적용('forced') 상태를 병합해 입력 플래그를 동기화한다.
+ * - 'released' 상태는 자동 조건이 유지되는 동안 false를 강제 유지(덮어쓰기 금지)하며, 조건 해소 시 자동 모드로 복귀한다.
+ * - 'forced' 상태는 자동 조건이 성립하면 자동 모드로 병합 복귀한다.
+ */
+export function syncOperatingFlags(
+  inp: EnvInput,
+  periodIsNight: boolean,
+  overrides: OperatingFlagOverrideMap
+): SyncedOperatingFlagsResult {
+  const baseAuto = evaluateAutoOperatingFlags(inp, periodIsNight);
+
+  const resolveSingle = (
+    key: OperatingFlagKey,
+    autoVal: boolean
+  ): { value: boolean; status: FlagControlStatus; nextOverride?: FlagOverrideMode } => {
+    const ov = overrides[key];
+    if (ov === 'released') {
+      if (!autoVal) {
+        return { value: false, status: 'auto' };
+      }
+      return { value: false, status: 'manual_released', nextOverride: 'released' };
+    }
+    if (ov === 'forced') {
+      if (autoVal) {
+        return { value: true, status: 'auto' };
+      }
+      return { value: true, status: 'manual_forced', nextOverride: 'forced' };
+    }
+    return { value: autoVal, status: 'auto' };
+  };
+
+  const rainingRes = resolveSingle('is_raining', baseAuto.is_raining);
+  const nightRes = resolveSingle('is_night', baseAuto.is_night);
+
+  const autoFlags = evaluateAutoOperatingFlags(inp, periodIsNight, {
+    is_raining: rainingRes.value,
+    is_night: nightRes.value,
+  });
+
+  const nextInput: EnvInput = { ...inp };
+  const nextOverrides: OperatingFlagOverrideMap = {};
+  const statuses = {} as OperatingFlagStatusMap;
+
+  for (const key of OPERATING_FLAG_KEYS) {
+    const res =
+      key === 'is_raining'
+        ? rainingRes
+        : key === 'is_night'
+          ? nightRes
+          : resolveSingle(key, autoFlags[key]);
+    nextInput[key] = res.value;
+    statuses[key] = res.status;
+    if (res.nextOverride) {
+      nextOverrides[key] = res.nextOverride;
+    }
+  }
+
+  nextInput.rad_spike_released = nextOverrides.rad_spike === 'released';
+
+  return {
+    nextInput,
+    nextOverrides,
+    autoFlags,
+    statuses,
+  };
+}
+
+/**
+ * 재배사가 체크박스를 직접 토글할 때 호출:
+ * - 자동 조건 성립 중 해제(checked=false) → 'released' ([수동 해제]) 등록
+ * - 자동 조건 미성립 중 해제(checked=false) → 자동 모드 복귀
+ * - 자동 조건 성립 중 체크(checked=true) → 자동 모드 복귀
+ * - 자동 조건 미성립 중 체크(checked=true) → 'forced' ([수동 적용]) 등록
+ */
+export function toggleOperatingFlag(
+  inp: EnvInput,
+  periodIsNight: boolean,
+  overrides: OperatingFlagOverrideMap,
+  flag: OperatingFlagKey,
+  checked: boolean
+): SyncedOperatingFlagsResult {
+  const autoFlags = evaluateAutoOperatingFlags(inp, periodIsNight, {
+    is_raining: inp.is_raining,
+    is_night: inp.is_night,
+  });
+
+  const nextOverrides: OperatingFlagOverrideMap = { ...overrides };
+  if (!checked) {
+    if (autoFlags[flag]) {
+      nextOverrides[flag] = 'released';
+    } else {
+      delete nextOverrides[flag];
+    }
+  } else {
+    if (autoFlags[flag]) {
+      delete nextOverrides[flag];
+    } else {
+      nextOverrides[flag] = 'forced';
+    }
+  }
+
+  return syncOperatingFlags(inp, periodIsNight, nextOverrides);
 }
