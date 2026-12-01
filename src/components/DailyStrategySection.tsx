@@ -1,5 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { BookmarkCheck, Trash2, RotateCcw, Link2, AlertTriangle } from 'lucide-react';
+import {
+  BookmarkCheck,
+  Trash2,
+  RotateCcw,
+  Link2,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import {
   DailyStrategyConfig,
   DailyTrajectoryPoint,
@@ -68,6 +76,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
   const [activeTab, setActiveTab] = useState<StrategyTab>('temp_rh');
   const [draftName, setDraftName] = useState<string>('');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [showDetails, setShowDetails] = useState<boolean>(false);
 
   const stageMeta = STAGES_9S.find((s) => s.id === selectedStageId) ?? STAGES_9S[7];
   const activeZoneId = PERIOD_TO_ZONE[selectedPeriodId] ?? 'Z2';
@@ -186,7 +195,8 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             오늘 하루 목표 시나리오 · 9P 기준선 상대 5구간 에너지 전략
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            기준: {stageMeta.label} · 일출 {formatHourToHHMM(strategy.sunriseHour)} / 일몰{' '}
+            전략: <span className="font-semibold text-slate-700">{strategy.name}</span> · 기준:{' '}
+            {stageMeta.label} · 일출 {formatHourToHHMM(strategy.sunriseHour)} / 일몰{' '}
             {formatHourToHHMM(strategy.sunsetHour)} · 현재 {activePoint.periodId} 목표{' '}
             <span className="font-mono font-semibold text-slate-800">
               {activePoint.t_target.toFixed(1)}°C / {activePoint.rh_target.toFixed(0)}% (VPD{' '}
@@ -257,10 +267,30 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
               ))}
             </select>
           </label>
+
+          <button
+            type="button"
+            onClick={() => setShowDetails((v) => !v)}
+            aria-expanded={showDetails}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-300 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {showDetails ? (
+              <>
+                전략 상세 접기
+                <ChevronUp className="w-3.5 h-3.5" />
+              </>
+            ) : (
+              <>
+                전략 상세 펼치기
+                <ChevronDown className="w-3.5 h-3.5" />
+              </>
+            )}
+          </button>
         </div>
       </div>
 
-      {/* 탭 바 (1. 온·습도 -> 2. 광량(보광·차광) -> 3. CO2) + 전략 저장/불러오기/삭제 */}
+      {/* 탭 바 (1. 온·습도 -> 2. 광량(보광·차광) -> 3. CO2) + 전략 저장/불러오기/삭제 (펼침 시 표시) */}
+      {showDetails && (
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div
           role="tablist"
@@ -364,9 +394,10 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* 결로 안전 인터락 주의 안내 (기준선 대비 과습/저온 조정 시 경고) */}
-      {cautionCount > 0 && (
+      {showDetails && cautionCount > 0 && (
         <div className="flex items-center gap-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
           <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
           <span>
@@ -380,7 +411,11 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
       {/* 좌측: 24시간 목표 궤적 그래프 / 우측: 5구간 상대 조정 컨트롤 */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* 24시간 목표 궤적 그래프 */}
-        <div className="xl:col-span-7 bg-slate-50 border border-slate-200 rounded-md p-3">
+        <div
+          className={`bg-slate-50 border border-slate-200 rounded-md p-3 ${
+            showDetails ? 'xl:col-span-7' : 'xl:col-span-12'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 text-xs">
             <span className="font-semibold text-slate-800">
               {activeTab === 'temp_rh'
@@ -419,10 +454,10 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             </div>
           </div>
 
-          <div className="relative">
+          <div className={`relative ${showDetails ? '' : 'max-w-4xl mx-auto'}`}>
             <svg
               viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-              className="w-full h-auto select-none block"
+              className={`w-full h-auto select-none block ${showDetails ? '' : 'max-h-[250px]'}`}
               onMouseLeave={() => setHoveredIdx(null)}
             >
               {/* 5구간 배경 밴드 */}
@@ -751,7 +786,8 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
           </div>
         </div>
 
-        {/* 우측: 5구간 에너지 전략 상대 조정 패널 */}
+        {/* 우측: 5구간 에너지 전략 상대 조정 패널 (펼침 시 표시) */}
+        {showDetails && (
         <div className="xl:col-span-5 border border-slate-200 rounded-md divide-y divide-slate-200 bg-white">
           {STRATEGY_ZONES.map((zone) => {
             const adj = strategy.zones[zone.id];
@@ -983,6 +1019,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             );
           })}
         </div>
+        )}
       </div>
     </div>
   );
