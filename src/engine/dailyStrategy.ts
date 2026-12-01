@@ -8,7 +8,7 @@ import {
 } from './enthalpyEngine';
 
 export type StrategyTab = 'temp_rh' | 'light' | 'co2';
-export type StrategyZoneId = 'Z1' | 'Z2' | 'Z3' | 'Z4';
+export type StrategyZoneId = 'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5';
 
 export interface ZoneAdjustments {
   /** 목표 온도 상대 조정 ΔT (°C) */
@@ -49,14 +49,20 @@ export const STRATEGY_ZONES: StrategyZoneMeta[] = [
   },
   {
     id: 'Z4',
-    name: '구간 4 · 야간 보온·습도 허용',
-    subtitle: 'P8 방열억제 · P9 전류 · P1 심야',
-    periodIds: ['P8', 'P9', 'P1'],
+    name: '구간 4 · 초야 보온·전류',
+    subtitle: 'P8 방열억제 · P9 초야 전류 (안전 인터락 적용)',
+    periodIds: ['P8', 'P9'],
+  },
+  {
+    id: 'Z5',
+    name: '구간 5 · 심야 근압·제한적 고습',
+    subtitle: 'P1 심야 (자정~허용시간 과습 허용)',
+    periodIds: ['P1'],
   },
 ];
 
 export const PERIOD_TO_ZONE: Record<string, StrategyZoneId> = {
-  P1: 'Z4',
+  P1: 'Z5',
   P2: 'Z1',
   P3: 'Z1',
   P4: 'Z1',
@@ -150,6 +156,7 @@ export function cloneZones(
     Z2: { ...DEFAULT_ZONE_ADJ, ...zones?.Z2 },
     Z3: { ...DEFAULT_ZONE_ADJ, ...zones?.Z3 },
     Z4: { ...DEFAULT_ZONE_ADJ, ...zones?.Z4 },
+    Z5: { ...DEFAULT_ZONE_ADJ, ...zones?.Z5 },
   };
 }
 
@@ -177,7 +184,8 @@ export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
       Z1: { delta_t_c: -0.5, delta_rh_pct: 2, light_scale: 1.0, co2_scale: 1.0 },
       Z2: { delta_t_c: 0.5, delta_rh_pct: 3, light_scale: 0.85, co2_scale: 0.95 },
       Z3: { delta_t_c: 1.5, delta_rh_pct: 4, light_scale: 0.80, co2_scale: 0.85 },
-      Z4: { delta_t_c: -1.0, delta_rh_pct: 3, light_scale: 1.0, co2_scale: 0.90 },
+      Z4: { delta_t_c: -1.0, delta_rh_pct: 0, light_scale: 1.0, co2_scale: 0.90 },
+      Z5: { delta_t_c: -1.0, delta_rh_pct: 3, light_scale: 1.0, co2_scale: 0.90 },
     }),
     updatedAt: '2026-01-01',
   },
@@ -194,6 +202,7 @@ export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
       Z2: { delta_t_c: 0.0, delta_rh_pct: -3, light_scale: 1.10, co2_scale: 1.25 },
       Z3: { delta_t_c: 0.5, delta_rh_pct: -2, light_scale: 1.05, co2_scale: 1.15 },
       Z4: { delta_t_c: -0.5, delta_rh_pct: -2, light_scale: 1.0, co2_scale: 1.0 },
+      Z5: { delta_t_c: -0.5, delta_rh_pct: -2, light_scale: 1.0, co2_scale: 1.0 },
     }),
     updatedAt: '2026-01-01',
   },
@@ -367,21 +376,21 @@ export function computeDailyTrajectory(
       : Math.round(period.dynamic_lsp * (DAYLIGHT_SHAPE[period.id] ?? 0.7));
     const co2Base = BASE_CO2_BY_PERIOD[period.id] ?? 600;
 
-    // 2. 야간 습도 상향(Z4, ΔRH > 0) P1 중심 시간 제한 및 인터락 분기
+    // 2. 야간 초야(Z4: P8·P9) 안전 인터락 vs 심야(Z5: P1) 제한적 고습 허용 및 인터락 예외 분기
     let effectiveDeltaRh = adj.delta_rh_pct;
-    let rhRevertedByTimeLimit = false;
+    const rhRevertedByTimeLimit = false;
     let rhRevertedByInterlock = false;
 
-    if (zoneId === 'Z4' && adj.delta_rh_pct > 0) {
-      if (period.id === 'P1') {
-        // 심야 P1(자정~일출 2시간 전)은 야간 습도 상향 허용 시간대로 목표 습도 유지 (인터락 미적용)
+    if (zoneId === 'Z4' && adj.delta_rh_pct > 0 && interlockActive) {
+      // 구간 4(초야 P8·P9)는 결로/과습 안전 인터락 정상 적용
+      effectiveDeltaRh = 0;
+      rhRevertedByInterlock = true;
+    } else if (zoneId === 'Z5' && adj.delta_rh_pct > 0) {
+      if (strategy.nightRhLimitEnabled) {
+        // 구간 5(심야 P1) 시간 제한 활성 시: 자정~허용시간 과습 허용 및 인터락 예외 (목표 유지)
         effectiveDeltaRh = adj.delta_rh_pct;
-      } else if (strategy.nightRhLimitEnabled) {
-        // 시간 제한 체크 시 P1 외 야간 구간(P8, P9)은 표준 9P 기준선 유지
-        effectiveDeltaRh = 0;
-        rhRevertedByTimeLimit = true;
       } else if (interlockActive) {
-        // 시간 제한 미체크(전체 야간 상향) 상태에서 P8/P9 운전 중 임계 도달 시에만 인터락 복귀
+        // 시간 제한 미체크 상태에서는 P1도 일반 안전 인터락 적용
         effectiveDeltaRh = 0;
         rhRevertedByInterlock = true;
       }
@@ -454,7 +463,7 @@ export function computeDailyChartTimeline(
   options?: TrajectoryComputeOptions
 ): { points: DailyChartTimelinePoint[]; nightRhCutoffHour: number | null } {
   const trajectory = computeDailyTrajectory(stageId, strategy, altitudeM, options);
-  const z4DeltaRh = strategy.zones.Z4.delta_rh_pct;
+  const z5DeltaRh = strategy.zones.Z5.delta_rh_pct;
   const p1Point = trajectory.find((p) => p.periodId === 'P1');
   const p1End = p1Point ? p1Point.endHour : 4.5;
   const cutoffHour = strategy.nightRhLimitEnabled
@@ -466,9 +475,9 @@ export function computeDailyChartTimeline(
 
   for (const pt of trajectory) {
     if (pt.periodId === 'P1') {
-      const hasElevation = z4DeltaRh > 0;
+      const hasElevation = z5DeltaRh > 0;
       const rhHold = hasElevation
-        ? round1(clamp(pt.rh_base + z4DeltaRh, 30.0, 94.0))
+        ? round1(clamp(pt.rh_base + z5DeltaRh, 30.0, 94.0))
         : pt.rh_target;
       const hHold =
         rhHold === pt.rh_target

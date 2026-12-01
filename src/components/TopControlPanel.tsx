@@ -527,7 +527,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
         </div>
       )}
 
-      {/* 오늘 하루 목표 시나리오 궤적 그래프 & 4구간 에너지 전략 설정 */}
+      {/* 오늘 하루 목표 시나리오 궤적 그래프 & 5구간 에너지 전략 설정 */}
       <DailyStrategySection
         selectedStageId={selectedStageId}
         selectedPeriodId={selectedPeriodId}

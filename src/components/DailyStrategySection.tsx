@@ -183,7 +183,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-bold text-slate-900">
-            오늘 하루 목표 시나리오 · 9P 기준선 상대 4구간 에너지 전략
+            오늘 하루 목표 시나리오 · 9P 기준선 상대 5구간 에너지 전략
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             기준: {stageMeta.label} · 일출 {formatHourToHHMM(strategy.sunriseHour)} / 일몰{' '}
@@ -357,7 +357,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             type="button"
             onClick={onResetStrategyToBaseline}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-            title="4구간 상대 조정값을 9P 기준선(0 / 100%)으로 초기화"
+            title="5구간 상대 조정값을 9P 기준선(0 / 100%)으로 초기화"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             상대값 0
@@ -377,7 +377,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
         </div>
       )}
 
-      {/* 좌측: 24시간 목표 궤적 그래프 / 우측: 4구간 상대 조정 컨트롤 */}
+      {/* 좌측: 24시간 목표 궤적 그래프 / 우측: 5구간 상대 조정 컨트롤 */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* 24시간 목표 궤적 그래프 */}
         <div className="xl:col-span-7 bg-slate-50 border border-slate-200 rounded-md p-3">
@@ -425,7 +425,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
               className="w-full h-auto select-none block"
               onMouseLeave={() => setHoveredIdx(null)}
             >
-              {/* 4구간 배경 밴드 */}
+              {/* 5구간 배경 밴드 */}
               {trajectory.map((pt, idx) => {
                 const x1 = mapHourX(pt.startHour);
                 const x2 = mapHourX(pt.endHour);
@@ -751,7 +751,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
           </div>
         </div>
 
-        {/* 우측: 4구간 에너지 전략 상대 조정 패널 */}
+        {/* 우측: 5구간 에너지 전략 상대 조정 패널 */}
         <div className="xl:col-span-5 border border-slate-200 rounded-md divide-y divide-slate-200 bg-white">
           {STRATEGY_ZONES.map((zone) => {
             const adj = strategy.zones[zone.id];
@@ -759,9 +759,6 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             const zonePts = trajectory.filter((p) => p.zoneId === zone.id);
             const rep =
               zonePts.find((p) => p.periodId === selectedPeriodId) ??
-              (zone.id === 'Z4' && strategy.nightRhLimitEnabled
-                ? zonePts.find((p) => p.periodId === 'P1')
-                : zonePts.find((p) => p.periodId === 'P8')) ??
               zonePts[0];
             const hasCaution = zonePts.some((p) => p.condensation_caution);
 
@@ -848,7 +845,7 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                       </div>
                     </div>
 
-                    {zone.id === 'Z4' && (
+                    {zone.id === 'Z5' && (
                       <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
@@ -858,10 +855,10 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                               onChange={(e) => {
                                 const checked = e.target.checked;
                                 const nextZones =
-                                  checked && strategy.zones.Z4.delta_rh_pct <= 0
+                                  checked && strategy.zones.Z5.delta_rh_pct <= 0
                                     ? {
                                         ...strategy.zones,
-                                        Z4: { ...strategy.zones.Z4, delta_rh_pct: 3 },
+                                        Z5: { ...strategy.zones.Z5, delta_rh_pct: 3 },
                                       }
                                     : strategy.zones;
                                 onUpdateStrategy({
@@ -875,62 +872,62 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                             <span>야간 습도 상향 시간 제한</span>
                           </label>
 
-                        <div
-                          className={`flex items-center gap-1.5 ${
-                            strategy.nightRhLimitEnabled ? 'opacity-100' : 'opacity-50'
-                          }`}
-                        >
-                          <span className="text-slate-500">최대 허용</span>
-                          <div className="inline-flex border border-slate-200 rounded overflow-hidden">
-                            {[2, 3].map((hr) => (
-                              <button
-                                key={hr}
-                                type="button"
-                                disabled={!strategy.nightRhLimitEnabled}
-                                onClick={() =>
+                          <div
+                            className={`flex items-center gap-1.5 ${
+                              strategy.nightRhLimitEnabled ? 'opacity-100' : 'opacity-50'
+                            }`}
+                          >
+                            <span className="text-slate-500">최대 허용</span>
+                            <div className="inline-flex border border-slate-200 rounded overflow-hidden">
+                              {[2, 3].map((hr) => (
+                                <button
+                                  key={hr}
+                                  type="button"
+                                  disabled={!strategy.nightRhLimitEnabled}
+                                  onClick={() =>
+                                    onUpdateStrategy({
+                                      ...strategy,
+                                      nightRhMaxHours: hr,
+                                    })
+                                  }
+                                  className={`px-1.5 py-0.5 font-mono text-[11px] cursor-pointer disabled:cursor-not-allowed ${
+                                    strategy.nightRhMaxHours === hr
+                                      ? 'bg-blue-600 text-white font-semibold'
+                                      : 'bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {hr}시간
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="number"
+                              min={1}
+                              max={6}
+                              step={0.5}
+                              disabled={!strategy.nightRhLimitEnabled}
+                              value={strategy.nightRhMaxHours}
+                              aria-label="야간 습도 상향 최대 허용 시간"
+                              onChange={(e) => {
+                                const parsed = parseFloat(e.target.value);
+                                if (!Number.isNaN(parsed)) {
                                   onUpdateStrategy({
                                     ...strategy,
-                                    nightRhMaxHours: hr,
-                                  })
+                                    nightRhMaxHours: Math.max(1, Math.min(6, parsed)),
+                                  });
                                 }
-                                className={`px-1.5 py-0.5 font-mono text-[11px] cursor-pointer disabled:cursor-not-allowed ${
-                                  strategy.nightRhMaxHours === hr
-                                    ? 'bg-blue-600 text-white font-semibold'
-                                    : 'bg-white text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                {hr}시간
-                              </button>
-                            ))}
+                              }}
+                              className="w-12 text-right font-mono text-[11px] font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1 py-0.5 tabular-nums focus:outline-none focus:border-blue-600 disabled:cursor-not-allowed"
+                            />
+                            <span className="text-slate-500">시간</span>
                           </div>
-                          <input
-                            type="number"
-                            min={1}
-                            max={6}
-                            step={0.5}
-                            disabled={!strategy.nightRhLimitEnabled}
-                            value={strategy.nightRhMaxHours}
-                            aria-label="야간 습도 상향 최대 허용 시간"
-                            onChange={(e) => {
-                              const parsed = parseFloat(e.target.value);
-                              if (!Number.isNaN(parsed)) {
-                                onUpdateStrategy({
-                                  ...strategy,
-                                  nightRhMaxHours: Math.max(1, Math.min(6, parsed)),
-                                });
-                              }
-                            }}
-                            className="w-12 text-right font-mono text-[11px] font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1 py-0.5 tabular-nums focus:outline-none focus:border-blue-600 disabled:cursor-not-allowed"
-                          />
-                          <span className="text-slate-500">시간</span>
                         </div>
+                        {strategy.nightRhLimitEnabled && (
+                          <div className="text-[10px] text-cyan-800 font-mono">
+                            P1 과습 허용(00:00~{formatHourToHHMM(chartTimeline.nightRhCutoffHour ?? 3)}) · 이후 기준선 복귀 · 허용 시간대 내 인터락 미적용
+                          </div>
+                        )}
                       </div>
-                      {strategy.nightRhLimitEnabled && (
-                        <div className="text-[10px] text-cyan-800 font-mono">
-                          심야 P1(00:00~{formatHourToHHMM(chartTimeline.nightRhCutoffHour ?? 3)}) 습도 상향 허용 · P1 구간 내 인터락 복귀 미적용
-                        </div>
-                      )}
-                    </div>
                     )}
                   </div>
                 )}
