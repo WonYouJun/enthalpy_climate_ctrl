@@ -167,7 +167,7 @@ export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
     isBuiltin: true,
     sunriseHour: 6.5,
     sunsetHour: 18.5,
-    nightRhLimitEnabled: false,
+    nightRhLimitEnabled: true,
     nightRhMaxHours: 3,
     zones: cloneZones(),
     updatedAt: '2026-01-01',
@@ -195,7 +195,7 @@ export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
     isBuiltin: true,
     sunriseHour: 6.5,
     sunsetHour: 18.5,
-    nightRhLimitEnabled: false,
+    nightRhLimitEnabled: true,
     nightRhMaxHours: 3,
     zones: cloneZones({
       Z1: { delta_t_c: 0.5, delta_rh_pct: -2, light_scale: 1.15, co2_scale: 1.20 },

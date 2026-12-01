@@ -275,7 +275,8 @@ export default function App() {
   const handleResetStrategyToBaseline = () => {
     const resetCfg: DailyStrategyConfig = {
       ...activeStrategy,
-      nightRhLimitEnabled: false,
+      nightRhLimitEnabled: true,
+      nightRhMaxHours: 3,
       zones: cloneZones(),
     };
     applyStrategyAndSync(resetCfg, true);
