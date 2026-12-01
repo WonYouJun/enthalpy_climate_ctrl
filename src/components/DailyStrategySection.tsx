@@ -956,8 +956,8 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                               ? `+${adj.delta_rh_pct}%p`
                               : adj.delta_rh_pct === 0
                                 ? '기본 +3%p'
-                                : '음수 보정 0%p'}
-                            ) · 이후 기준선 복귀 · 허용 시간대 내 인터락 미적용
+                                : `음수 ${adj.delta_rh_pct}%p → +3%p 상향 보정`}
+                            {rep ? ` · 목표 ${rep.rh_target.toFixed(0)}%` : ''}) · 이후 기준선 복귀 · 인터락 미적용
                           </div>
                         )}
                       </div>

@@ -389,15 +389,8 @@ export function computeDailyTrajectory(
       if (strategy.nightRhLimitEnabled) {
         // 구간 5(심야 P1) 시간 제한 활성 시:
         // - 양수 ΔRH는 그대로 유지
-        // - ΔRH가 0(표준 9P 기준선 등)이면 기본 야간 습도 상향(+3%p) 적용
-        // - 음수 ΔRH(고광합성 전략 등)는 기준선 아래로 깎지 않고 0 이상으로 보정
-        if (adj.delta_rh_pct > 0) {
-          effectiveDeltaRh = adj.delta_rh_pct;
-        } else if (adj.delta_rh_pct === 0) {
-          effectiveDeltaRh = 3;
-        } else {
-          effectiveDeltaRh = 0;
-        }
+        // - 0 이하(표준 9P 0%p, 고광합성 -2%p 등)는 음수 하향을 0%p로 보정한 뒤 기본 야간 습도 상향(+3%p) 적용
+        effectiveDeltaRh = adj.delta_rh_pct > 0 ? adj.delta_rh_pct : 3;
       } else if (adj.delta_rh_pct > 0 && interlockActive) {
         // 시간 제한 미체크 상태에서는 P1도 일반 안전 인터락 적용
         effectiveDeltaRh = 0;
