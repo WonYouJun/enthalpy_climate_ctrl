@@ -18,7 +18,6 @@ import { GreenhouseCrossSection } from './components/GreenhouseCrossSection';
 import {
   BUILTIN_STRATEGIES,
   DailyStrategyConfig,
-  PERIOD_TO_ZONE,
   cloneZones,
   computeDailyTrajectory,
   evaluateNightRhSafetyInterlock,
@@ -126,11 +125,23 @@ export default function App() {
     () => evaluateNightRhSafetyInterlock(sim.input),
     [sim.input]
   );
+  const activeTrajectoryPoint = useMemo(() => {
+    const traj = computeDailyTrajectory(
+      sim.selectedStageId,
+      activeStrategy,
+      sim.input.altitude_m,
+      { nightRhInterlockActive: nightRhSafety.interlockTriggered }
+    );
+    return traj.find((p) => p.periodId === sim.selectedPeriodId);
+  }, [
+    sim.selectedStageId,
+    sim.selectedPeriodId,
+    sim.input.altitude_m,
+    activeStrategy,
+    nightRhSafety.interlockTriggered,
+  ]);
   const nightRhInterlockReverted = Boolean(
-    strategyLinked &&
-      activeStrategy.zones.Z4.delta_rh_pct > 0 &&
-      nightRhSafety.interlockTriggered &&
-      PERIOD_TO_ZONE[sim.selectedPeriodId] === 'Z4'
+    strategyLinked && activeTrajectoryPoint?.rh_reverted_by_interlock
   );
 
   const handleSelectScenario = (scenarioId: string) => {
@@ -264,6 +275,7 @@ export default function App() {
   const handleResetStrategyToBaseline = () => {
     const resetCfg: DailyStrategyConfig = {
       ...activeStrategy,
+      nightRhLimitEnabled: false,
       zones: cloneZones(),
     };
     applyStrategyAndSync(resetCfg, true);

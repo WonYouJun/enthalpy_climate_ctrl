@@ -494,9 +494,16 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                 </g>
               ))}
 
-              {/* 야간 습도 상향 제한 종료 시각 기준선 */}
+              {/* 야간 습도 상향 허용 구간(P1 심야) 음영 및 종료 시각 기준선 */}
               {activeTab === 'temp_rh' && chartTimeline.nightRhCutoffHour !== null && (
                 <g>
+                  <rect
+                    x={mapHourX(0)}
+                    y={PAD_T}
+                    width={Math.max(2, mapHourX(chartTimeline.nightRhCutoffHour) - mapHourX(0))}
+                    height={CHART_H - PAD_T - PAD_B}
+                    fill="rgba(8, 145, 178, 0.11)"
+                  />
                   <line
                     x1={mapHourX(chartTimeline.nightRhCutoffHour)}
                     y1={PAD_T}
@@ -507,12 +514,12 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                     strokeDasharray="2 2"
                   />
                   <text
-                    x={mapHourX(chartTimeline.nightRhCutoffHour) - 3}
+                    x={mapHourX(chartTimeline.nightRhCutoffHour) + 3}
                     y={PAD_T + 22}
-                    textAnchor="end"
+                    textAnchor="start"
                     className="fill-cyan-700 font-mono text-[8.5px] font-semibold"
                   >
-                    상향종료 {formatHourToHHMM(chartTimeline.nightRhCutoffHour)}
+                    P1 상향종료 {formatHourToHHMM(chartTimeline.nightRhCutoffHour)}
                   </text>
                 </g>
               )}
@@ -752,7 +759,9 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             const zonePts = trajectory.filter((p) => p.zoneId === zone.id);
             const rep =
               zonePts.find((p) => p.periodId === selectedPeriodId) ??
-              zonePts.find((p) => p.periodId === 'P8') ??
+              (zone.id === 'Z4' && strategy.nightRhLimitEnabled
+                ? zonePts.find((p) => p.periodId === 'P1')
+                : zonePts.find((p) => p.periodId === 'P8')) ??
               zonePts[0];
             const hasCaution = zonePts.some((p) => p.condensation_caution);
 
@@ -840,21 +849,31 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                     </div>
 
                     {zone.id === 'Z4' && (
-                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={strategy.nightRhLimitEnabled}
-                            onChange={(e) =>
-                              onUpdateStrategy({
-                                ...strategy,
-                                nightRhLimitEnabled: e.target.checked,
-                              })
-                            }
-                            className="rounded border-slate-300 text-blue-600"
-                          />
-                          <span>야간 습도 상향 시간 제한</span>
-                        </label>
+                      <div className="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={strategy.nightRhLimitEnabled}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                const nextZones =
+                                  checked && strategy.zones.Z4.delta_rh_pct <= 0
+                                    ? {
+                                        ...strategy.zones,
+                                        Z4: { ...strategy.zones.Z4, delta_rh_pct: 3 },
+                                      }
+                                    : strategy.zones;
+                                onUpdateStrategy({
+                                  ...strategy,
+                                  nightRhLimitEnabled: checked,
+                                  zones: nextZones,
+                                });
+                              }}
+                              className="rounded border-slate-300 text-blue-600"
+                            />
+                            <span>야간 습도 상향 시간 제한</span>
+                          </label>
 
                         <div
                           className={`flex items-center gap-1.5 ${
@@ -906,6 +925,12 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                           <span className="text-slate-500">시간</span>
                         </div>
                       </div>
+                      {strategy.nightRhLimitEnabled && (
+                        <div className="text-[10px] text-cyan-800 font-mono">
+                          심야 P1(00:00~{formatHourToHHMM(chartTimeline.nightRhCutoffHour ?? 3)}) 습도 상향 허용 · P1 구간 내 인터락 복귀 미적용
+                        </div>
+                      )}
+                    </div>
                     )}
                   </div>
                 )}

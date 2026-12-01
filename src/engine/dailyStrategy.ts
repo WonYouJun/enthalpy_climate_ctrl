@@ -160,7 +160,7 @@ export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
     isBuiltin: true,
     sunriseHour: 6.5,
     sunsetHour: 18.5,
-    nightRhLimitEnabled: true,
+    nightRhLimitEnabled: false,
     nightRhMaxHours: 3,
     zones: cloneZones(),
     updatedAt: '2026-01-01',
@@ -187,7 +187,7 @@ export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
     isBuiltin: true,
     sunriseHour: 6.5,
     sunsetHour: 18.5,
-    nightRhLimitEnabled: true,
+    nightRhLimitEnabled: false,
     nightRhMaxHours: 3,
     zones: cloneZones({
       Z1: { delta_t_c: 0.5, delta_rh_pct: -2, light_scale: 1.15, co2_scale: 1.20 },
@@ -257,7 +257,7 @@ export function computePhotoperiodBounds(sunriseHour: number, sunsetHour: number
   const ss = clamp(sunsetHour, 16.0, 21.0);
   const noon = (sr + ss) / 2;
 
-  const p1End = Math.max(2.0, sr - 2.5);
+  const p1End = Math.max(2.0, sr - 2.0);
   const p2End = sr;
   const p3End = Math.min(noon - 1.5, sr + 2.0);
   const p4End = Math.max(p3End + 1.0, noon - 1.5);
@@ -346,7 +346,7 @@ export function computeDailyTrajectory(
   const stage = STAGES_9S.find((s) => s.id === stageId) ?? STAGES_9S[7];
   const pLocal = calcLocalPressureHpa(altitudeM);
   const bounds = computePhotoperiodBounds(strategy.sunriseHour, strategy.sunsetHour);
-  const nightRhCutoff = strategy.sunsetHour + clamp(strategy.nightRhMaxHours || 3, 0.5, 8);
+  const p1Bounds = bounds.P1 ?? [0, 4.5];
   const interlockActive = Boolean(options?.nightRhInterlockActive);
 
   return PERIODS_9P.map((period) => {
@@ -367,25 +367,28 @@ export function computeDailyTrajectory(
       : Math.round(period.dynamic_lsp * (DAYLIGHT_SHAPE[period.id] ?? 0.7));
     const co2Base = BASE_CO2_BY_PERIOD[period.id] ?? 600;
 
-    // 2. 야간 습도 상향(Z4, ΔRH > 0) 시간 제한 및 안전 인터락 반영
+    // 2. 야간 습도 상향(Z4, ΔRH > 0) P1 중심 시간 제한 및 인터락 분기
     let effectiveDeltaRh = adj.delta_rh_pct;
     let rhRevertedByTimeLimit = false;
     let rhRevertedByInterlock = false;
 
     if (zoneId === 'Z4' && adj.delta_rh_pct > 0) {
-      if (interlockActive) {
+      if (period.id === 'P1') {
+        // 심야 P1(자정~일출 2시간 전)은 야간 습도 상향 허용 시간대로 목표 습도 유지 (인터락 미적용)
+        effectiveDeltaRh = adj.delta_rh_pct;
+      } else if (strategy.nightRhLimitEnabled) {
+        // 시간 제한 체크 시 P1 외 야간 구간(P8, P9)은 표준 9P 기준선 유지
+        effectiveDeltaRh = 0;
+        rhRevertedByTimeLimit = true;
+      } else if (interlockActive) {
+        // 시간 제한 미체크(전체 야간 상향) 상태에서 P8/P9 운전 중 임계 도달 시에만 인터락 복귀
         effectiveDeltaRh = 0;
         rhRevertedByInterlock = true;
-      } else if (strategy.nightRhLimitEnabled) {
-        // 일몰 후 허용 시간 이내 구간(예: P8 중심)만 상향 유지, 이후 심야·새벽(P9/P1)은 기준선 복귀
-        const withinAllowedNightWindow =
-          period.id !== 'P1' && midHour >= strategy.sunsetHour && midHour <= nightRhCutoff;
-        if (!withinAllowedNightWindow) {
-          effectiveDeltaRh = 0;
-          rhRevertedByTimeLimit = true;
-        }
       }
     }
+
+    // 미사용 변수 방지용 참조(P1 경계는 타임라인 절단 시각 산출에 활용)
+    void p1Bounds;
 
     // 3. 상대 조정값 적용
     const tTarget = round1(clamp(tBase + adj.delta_t_c, 12.0, 34.0));
@@ -441,7 +444,8 @@ export function computeDailyTrajectory(
 
 /**
  * 24시간 그래프 렌더링용 타임라인 생성:
- * 야간 습도 상향 시간 제한(예: 일몰 후 2h 또는 3h)이 활성화된 경우 정확한 절단 시각에 기준선 복귀 스텝을 반영한다.
+ * 야간 습도 상향 시간 제한 체크 시 심야 P1(00:00 ~ 일출 2시간 전 범위 내 최대 허용 시간)을
+ * 습도 상향 허용 시간대로 세팅하고, 종료 시각 이후 표준 9P 기준선으로 복귀하는 스텝을 반영한다.
  */
 export function computeDailyChartTimeline(
   stageId: string,
@@ -451,104 +455,146 @@ export function computeDailyChartTimeline(
 ): { points: DailyChartTimelinePoint[]; nightRhCutoffHour: number | null } {
   const trajectory = computeDailyTrajectory(stageId, strategy, altitudeM, options);
   const z4DeltaRh = strategy.zones.Z4.delta_rh_pct;
-  const interlockActive = Boolean(options?.nightRhInterlockActive);
-  const cutoffActive = strategy.nightRhLimitEnabled && z4DeltaRh > 0 && !interlockActive;
-  const cutoffHour = cutoffActive
-    ? clamp(strategy.sunsetHour + clamp(strategy.nightRhMaxHours || 3, 0.5, 8), strategy.sunsetHour, 23.95)
+  const p1Point = trajectory.find((p) => p.periodId === 'P1');
+  const p1End = p1Point ? p1Point.endHour : 4.5;
+  const cutoffHour = strategy.nightRhLimitEnabled
+    ? round2(clamp(strategy.nightRhMaxHours || 3, 0.5, p1End))
     : null;
 
   const pLocal = calcLocalPressureHpa(altitudeM);
   const timeline: DailyChartTimelinePoint[] = [];
 
   for (const pt of trajectory) {
-    if (
-      cutoffHour !== null &&
-      pt.zoneId === 'Z4' &&
-      pt.periodId !== 'P1' &&
-      cutoffHour >= pt.startHour &&
-      cutoffHour <= pt.endHour
-    ) {
-      // 허용 시간 종료 전까지는 ΔRH 유지, 종료 시각 이후는 기준선(ΔRH=0) 복귀
-      const rhHold = round1(clamp(pt.rh_base + z4DeltaRh, 30.0, 94.0));
-      const rhRevert = pt.rh_base;
-      const hHold = round2(
-        calcEnthalpyKjKg(pt.t_target, calcHumidityRatio(rhHold, pt.t_target, pLocal).x).total
-      );
-      const hRevert = round2(
-        calcEnthalpyKjKg(pt.t_target, calcHumidityRatio(rhRevert, pt.t_target, pLocal).x).total
-      );
-
-      const holdMid = (pt.startHour + cutoffHour) / 2;
-      const beforeCutoffHour = Math.max(pt.startHour + 0.05, cutoffHour - 0.08);
-      const afterCutoffHour = Math.min(pt.endHour - 0.05, cutoffHour + 0.08);
-
-      timeline.push({
-        key: `${pt.periodId}-hold`,
-        hour: holdMid,
-        periodId: pt.periodId,
-        periodLabel: pt.periodLabel,
-        zoneId: pt.zoneId,
-        timeLabel: `${formatHourToHHMM(pt.startHour)}~${formatHourToHHMM(cutoffHour)}`,
-        t_base: pt.t_base,
-        t_target: pt.t_target,
-        rh_base: pt.rh_base,
-        rh_target: rhHold,
-        light_base: pt.light_base,
-        light_target: pt.light_target,
-        co2_base: pt.co2_base,
-        co2_target: pt.co2_target,
-        h_target: hHold,
-      });
-
-      timeline.push({
-        key: `${pt.periodId}-cutoff-pre`,
-        hour: beforeCutoffHour,
-        periodId: pt.periodId,
-        periodLabel: pt.periodLabel,
-        zoneId: pt.zoneId,
-        timeLabel: `${formatHourToHHMM(cutoffHour)} (허용 상한 종료)`,
-        t_base: pt.t_base,
-        t_target: pt.t_target,
-        rh_base: pt.rh_base,
-        rh_target: rhHold,
-        light_base: pt.light_base,
-        light_target: pt.light_target,
-        co2_base: pt.co2_base,
-        co2_target: pt.co2_target,
-        h_target: hHold,
-        isCutoffStep: true,
-      });
-
-      timeline.push({
-        key: `${pt.periodId}-cutoff-post`,
-        hour: afterCutoffHour,
-        periodId: pt.periodId,
-        periodLabel: pt.periodLabel,
-        zoneId: pt.zoneId,
-        timeLabel: `${formatHourToHHMM(cutoffHour)}~${formatHourToHHMM(pt.endHour)} (기준선 복귀)`,
-        t_base: pt.t_base,
-        t_target: pt.t_target,
-        rh_base: pt.rh_base,
-        rh_target: rhRevert,
-        light_base: pt.light_base,
-        light_target: pt.light_target,
-        co2_base: pt.co2_base,
-        co2_target: pt.co2_target,
-        h_target: hRevert,
-        isCutoffStep: true,
-      });
-    } else {
-      const rhTarget =
-        cutoffHour !== null && pt.zoneId === 'Z4' && pt.periodId !== 'P1' && pt.endHour <= cutoffHour
-          ? round1(clamp(pt.rh_base + z4DeltaRh, 30.0, 94.0))
-          : pt.rh_target;
-      const hTarget =
-        rhTarget === pt.rh_target
+    if (pt.periodId === 'P1') {
+      const hasElevation = z4DeltaRh > 0;
+      const rhHold = hasElevation
+        ? round1(clamp(pt.rh_base + z4DeltaRh, 30.0, 94.0))
+        : pt.rh_target;
+      const hHold =
+        rhHold === pt.rh_target
           ? pt.h_target
           : round2(
-              calcEnthalpyKjKg(pt.t_target, calcHumidityRatio(rhTarget, pt.t_target, pLocal).x).total
+              calcEnthalpyKjKg(pt.t_target, calcHumidityRatio(rhHold, pt.t_target, pLocal).x).total
             );
 
+      // 00:00 시작점 반영 (P1 심야 구간 궤적 가시성 확보)
+      timeline.push({
+        key: `${pt.periodId}-start`,
+        hour: 0,
+        periodId: pt.periodId,
+        periodLabel: pt.periodLabel,
+        zoneId: pt.zoneId,
+        timeLabel: `00:00~${formatHourToHHMM(cutoffHour ?? pt.endHour)}`,
+        t_base: pt.t_base,
+        t_target: pt.t_target,
+        rh_base: pt.rh_base,
+        rh_target: rhHold,
+        light_base: pt.light_base,
+        light_target: pt.light_target,
+        co2_base: pt.co2_base,
+        co2_target: pt.co2_target,
+        h_target: hHold,
+      });
+
+      if (cutoffHour !== null) {
+        const holdMid = cutoffHour / 2;
+        timeline.push({
+          key: `${pt.periodId}-hold`,
+          hour: holdMid,
+          periodId: pt.periodId,
+          periodLabel: pt.periodLabel,
+          zoneId: pt.zoneId,
+          timeLabel: `00:00~${formatHourToHHMM(cutoffHour)} (P1 습도상향 허용)`,
+          t_base: pt.t_base,
+          t_target: pt.t_target,
+          rh_base: pt.rh_base,
+          rh_target: rhHold,
+          light_base: pt.light_base,
+          light_target: pt.light_target,
+          co2_base: pt.co2_base,
+          co2_target: pt.co2_target,
+          h_target: hHold,
+        });
+
+        if (cutoffHour < pt.endHour - 0.1) {
+          const beforeCutoff = Math.max(0.15, cutoffHour - 0.08);
+          const afterCutoff = Math.min(pt.endHour - 0.05, cutoffHour + 0.08);
+          timeline.push({
+            key: `${pt.periodId}-cutoff-pre`,
+            hour: beforeCutoff,
+            periodId: pt.periodId,
+            periodLabel: pt.periodLabel,
+            zoneId: pt.zoneId,
+            timeLabel: `${formatHourToHHMM(cutoffHour)} (P1 상향 종료)`,
+            t_base: pt.t_base,
+            t_target: pt.t_target,
+            rh_base: pt.rh_base,
+            rh_target: rhHold,
+            light_base: pt.light_base,
+            light_target: pt.light_target,
+            co2_base: pt.co2_base,
+            co2_target: pt.co2_target,
+            h_target: hHold,
+            isCutoffStep: true,
+          });
+          timeline.push({
+            key: `${pt.periodId}-cutoff-post`,
+            hour: afterCutoff,
+            periodId: pt.periodId,
+            periodLabel: pt.periodLabel,
+            zoneId: pt.zoneId,
+            timeLabel: `${formatHourToHHMM(cutoffHour)}~${formatHourToHHMM(pt.endHour)} (기준선 복귀)`,
+            t_base: pt.t_base,
+            t_target: pt.t_target,
+            rh_base: pt.rh_base,
+            rh_target: pt.rh_base,
+            light_base: pt.light_base,
+            light_target: pt.light_target,
+            co2_base: pt.co2_base,
+            co2_target: pt.co2_target,
+            h_target: pt.h_base,
+            isCutoffStep: true,
+          });
+        } else {
+          timeline.push({
+            key: `${pt.periodId}-end-hold`,
+            hour: Math.max(0.2, pt.endHour - 0.08),
+            periodId: pt.periodId,
+            periodLabel: pt.periodLabel,
+            zoneId: pt.zoneId,
+            timeLabel: `00:00~${formatHourToHHMM(pt.endHour)} (P1 상향 종료)`,
+            t_base: pt.t_base,
+            t_target: pt.t_target,
+            rh_base: pt.rh_base,
+            rh_target: rhHold,
+            light_base: pt.light_base,
+            light_target: pt.light_target,
+            co2_base: pt.co2_base,
+            co2_target: pt.co2_target,
+            h_target: hHold,
+            isCutoffStep: true,
+          });
+        }
+      } else {
+        timeline.push({
+          key: pt.periodId,
+          hour: pt.midHour,
+          periodId: pt.periodId,
+          periodLabel: pt.periodLabel,
+          zoneId: pt.zoneId,
+          timeLabel: pt.timeRangeLabel,
+          t_base: pt.t_base,
+          t_target: pt.t_target,
+          rh_base: pt.rh_base,
+          rh_target: pt.rh_target,
+          light_base: pt.light_base,
+          light_target: pt.light_target,
+          co2_base: pt.co2_base,
+          co2_target: pt.co2_target,
+          h_target: pt.h_target,
+        });
+      }
+    } else {
       timeline.push({
         key: pt.periodId,
         hour: pt.midHour,
@@ -559,12 +605,12 @@ export function computeDailyChartTimeline(
         t_base: pt.t_base,
         t_target: pt.t_target,
         rh_base: pt.rh_base,
-        rh_target: rhTarget,
+        rh_target: pt.rh_target,
         light_base: pt.light_base,
         light_target: pt.light_target,
         co2_base: pt.co2_base,
         co2_target: pt.co2_target,
-        h_target: hTarget,
+        h_target: pt.h_target,
       });
     }
   }
