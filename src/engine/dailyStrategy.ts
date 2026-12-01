@@ -385,11 +385,20 @@ export function computeDailyTrajectory(
       // 구간 4(초야 P8·P9)는 결로/과습 안전 인터락 정상 적용
       effectiveDeltaRh = 0;
       rhRevertedByInterlock = true;
-    } else if (zoneId === 'Z5' && adj.delta_rh_pct > 0) {
+    } else if (zoneId === 'Z5') {
       if (strategy.nightRhLimitEnabled) {
-        // 구간 5(심야 P1) 시간 제한 활성 시: 자정~허용시간 과습 허용 및 인터락 예외 (목표 유지)
-        effectiveDeltaRh = adj.delta_rh_pct;
-      } else if (interlockActive) {
+        // 구간 5(심야 P1) 시간 제한 활성 시:
+        // - 양수 ΔRH는 그대로 유지
+        // - ΔRH가 0(표준 9P 기준선 등)이면 기본 야간 습도 상향(+3%p) 적용
+        // - 음수 ΔRH(고광합성 전략 등)는 기준선 아래로 깎지 않고 0 이상으로 보정
+        if (adj.delta_rh_pct > 0) {
+          effectiveDeltaRh = adj.delta_rh_pct;
+        } else if (adj.delta_rh_pct === 0) {
+          effectiveDeltaRh = 3;
+        } else {
+          effectiveDeltaRh = 0;
+        }
+      } else if (adj.delta_rh_pct > 0 && interlockActive) {
         // 시간 제한 미체크 상태에서는 P1도 일반 안전 인터락 적용
         effectiveDeltaRh = 0;
         rhRevertedByInterlock = true;
@@ -463,28 +472,18 @@ export function computeDailyChartTimeline(
   options?: TrajectoryComputeOptions
 ): { points: DailyChartTimelinePoint[]; nightRhCutoffHour: number | null } {
   const trajectory = computeDailyTrajectory(stageId, strategy, altitudeM, options);
-  const z5DeltaRh = strategy.zones.Z5.delta_rh_pct;
   const p1Point = trajectory.find((p) => p.periodId === 'P1');
   const p1End = p1Point ? p1Point.endHour : 4.5;
   const cutoffHour = strategy.nightRhLimitEnabled
     ? round2(clamp(strategy.nightRhMaxHours || 3, 0.5, p1End))
     : null;
 
-  const pLocal = calcLocalPressureHpa(altitudeM);
   const timeline: DailyChartTimelinePoint[] = [];
 
   for (const pt of trajectory) {
     if (pt.periodId === 'P1') {
-      const hasElevation = z5DeltaRh > 0;
-      const rhHold = hasElevation
-        ? round1(clamp(pt.rh_base + z5DeltaRh, 30.0, 94.0))
-        : pt.rh_target;
-      const hHold =
-        rhHold === pt.rh_target
-          ? pt.h_target
-          : round2(
-              calcEnthalpyKjKg(pt.t_target, calcHumidityRatio(rhHold, pt.t_target, pLocal).x).total
-            );
+      const rhHold = pt.rh_target;
+      const hHold = pt.h_target;
 
       // 00:00 시작점 반영 (P1 심야 구간 궤적 가시성 확보)
       timeline.push({

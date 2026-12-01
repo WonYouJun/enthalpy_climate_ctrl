@@ -888,21 +888,12 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                             <input
                               type="checkbox"
                               checked={strategy.nightRhLimitEnabled}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                const nextZones =
-                                  checked && strategy.zones.Z5.delta_rh_pct <= 0
-                                    ? {
-                                        ...strategy.zones,
-                                        Z5: { ...strategy.zones.Z5, delta_rh_pct: 3 },
-                                      }
-                                    : strategy.zones;
+                              onChange={(e) =>
                                 onUpdateStrategy({
                                   ...strategy,
-                                  nightRhLimitEnabled: checked,
-                                  zones: nextZones,
-                                });
-                              }}
+                                  nightRhLimitEnabled: e.target.checked,
+                                })
+                              }
                               className="rounded border-slate-300 text-blue-600"
                             />
                             <span>야간 습도 상향 시간 제한</span>
@@ -960,7 +951,13 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                         </div>
                         {strategy.nightRhLimitEnabled && (
                           <div className="text-[10px] text-cyan-800 font-mono">
-                            P1 과습 허용(00:00~{formatHourToHHMM(chartTimeline.nightRhCutoffHour ?? 3)}) · 이후 기준선 복귀 · 허용 시간대 내 인터락 미적용
+                            P1 과습 허용(00:00~{formatHourToHHMM(chartTimeline.nightRhCutoffHour ?? 3)},{' '}
+                            {adj.delta_rh_pct > 0
+                              ? `+${adj.delta_rh_pct}%p`
+                              : adj.delta_rh_pct === 0
+                                ? '기본 +3%p'
+                                : '음수 보정 0%p'}
+                            ) · 이후 기준선 복귀 · 허용 시간대 내 인터락 미적용
                           </div>
                         )}
                       </div>
