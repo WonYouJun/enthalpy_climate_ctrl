@@ -18,8 +18,10 @@ import { GreenhouseCrossSection } from './components/GreenhouseCrossSection';
 import {
   BUILTIN_STRATEGIES,
   DailyStrategyConfig,
+  PERIOD_TO_ZONE,
   cloneZones,
   computeDailyTrajectory,
+  evaluateNightRhSafetyInterlock,
   loadSavedStrategies,
   persistSavedStrategies,
 } from './engine/dailyStrategy';
@@ -64,7 +66,10 @@ function applyStrategyTargetToInput(
   periodId: string,
   strategy: DailyStrategyConfig
 ): EnvInput {
-  const trajectory = computeDailyTrajectory(stageId, strategy, inp.altitude_m);
+  const safety = evaluateNightRhSafetyInterlock(inp);
+  const trajectory = computeDailyTrajectory(stageId, strategy, inp.altitude_m, {
+    nightRhInterlockActive: safety.interlockTriggered,
+  });
   const pt = trajectory.find((p) => p.periodId === periodId);
   if (!pt) return inp;
   return {
@@ -117,6 +122,16 @@ export default function App() {
   }, []);
 
   const result = useMemo(() => simulateStep(sim.input), [sim.input]);
+  const nightRhSafety = useMemo(
+    () => evaluateNightRhSafetyInterlock(sim.input),
+    [sim.input]
+  );
+  const nightRhInterlockReverted = Boolean(
+    strategyLinked &&
+      activeStrategy.zones.Z4.delta_rh_pct > 0 &&
+      nightRhSafety.interlockTriggered &&
+      PERIOD_TO_ZONE[sim.selectedPeriodId] === 'Z4'
+  );
 
   const handleSelectScenario = (scenarioId: string) => {
     const found = SCENARIO_PRESETS.find((s) => s.id === scenarioId);
@@ -223,6 +238,8 @@ export default function App() {
       isBuiltin: false,
       sunriseHour: activeStrategy.sunriseHour,
       sunsetHour: activeStrategy.sunsetHour,
+      nightRhLimitEnabled: activeStrategy.nightRhLimitEnabled,
+      nightRhMaxHours: activeStrategy.nightRhMaxHours,
       zones: cloneZones(activeStrategy.zones),
       updatedAt: new Date().toISOString().slice(0, 10),
     };
@@ -255,8 +272,13 @@ export default function App() {
   const handleChangeInput = (patch: Partial<EnvInput>) => {
     setSim((prev) => {
       const rawMerged: EnvInput = { ...prev.input, ...patch };
+      const isDirectTargetOverride =
+        patch.t_target !== undefined ||
+        patch.vpd_target !== undefined ||
+        patch.dynamic_lsp !== undefined ||
+        patch.co2_in !== undefined;
       const merged =
-        strategyLinked && patch.altitude_m !== undefined
+        strategyLinked && !isDirectTargetOverride
           ? applyStrategyTargetToInput(
               rawMerged,
               prev.selectedStageId,
@@ -342,13 +364,21 @@ export default function App() {
         boilerOn: stepRes.layer2.boiler_on,
       };
 
-      const steppedInput: EnvInput = {
+      const rawSteppedInput: EnvInput = {
         ...prev.input,
         t_in: nextTIn,
         rh_in: nextRhIn,
         t_leaf: nextTLeaf,
         prev_vent_pct: stepRes.layer3.roof_vent_pct,
       };
+      const steppedInput = strategyLinked
+        ? applyStrategyTargetToInput(
+            rawSteppedInput,
+            prev.selectedStageId,
+            prev.selectedPeriodId,
+            activeStrategy
+          )
+        : rawSteppedInput;
       const synced = syncOperatingFlags(
         steppedInput,
         getPeriodIsNight(prev.selectedPeriodId),
@@ -364,7 +394,7 @@ export default function App() {
         flagStatuses: synced.statuses,
       };
     });
-  }, []);
+  }, [strategyLinked, activeStrategy]);
 
   useEffect(() => {
     if (!isAutoRunning) return;
@@ -443,6 +473,8 @@ export default function App() {
           strategy={activeStrategy}
           savedStrategies={savedStrategies}
           strategyLinked={strategyLinked}
+          nightRhSafety={nightRhSafety}
+          nightRhInterlockReverted={nightRhInterlockReverted}
           onSelectScenario={handleSelectScenario}
           onSelectStagePeriod={handleSelectStagePeriod}
           onChangeInput={handleChangeInput}
@@ -464,7 +496,13 @@ export default function App() {
             <PsychrometricPanel input={sim.input} result={result} />
           </div>
           <div className="lg:col-span-4">
-            <DecisionLogPanel input={sim.input} result={result} history={sim.history} />
+            <DecisionLogPanel
+              input={sim.input}
+              result={result}
+              history={sim.history}
+              nightRhInterlockReverted={nightRhInterlockReverted}
+              nightRhSafety={nightRhSafety}
+            />
           </div>
           <div className="lg:col-span-4">
             <GreenhouseCrossSection input={sim.input} result={result} />

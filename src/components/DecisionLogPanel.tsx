@@ -13,6 +13,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { EnvInput, SimulationOutput } from '../engine/enthalpyEngine';
+import { NightRhSafetyStatus } from '../engine/dailyStrategy';
 
 export interface CycleLogEntry {
   minute: number;
@@ -31,6 +32,8 @@ interface DecisionLogPanelProps {
   input: EnvInput;
   result: SimulationOutput;
   history: CycleLogEntry[];
+  nightRhInterlockReverted?: boolean;
+  nightRhSafety?: NightRhSafetyStatus;
 }
 
 function ConditionRow({
@@ -93,6 +96,8 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
   input,
   result,
   history,
+  nightRhInterlockReverted = false,
+  nightRhSafety,
 }) => {
   const [showDict, setShowDict] = useState(false);
   const { layer1, layer2, layer3, report, data_dictionary } = result;
@@ -155,6 +160,20 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {nightRhInterlockReverted && (
+        <div className="bg-rose-50 border border-rose-200 rounded-md px-2.5 py-2 text-xs text-rose-900 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+            결로/과습 안전 인터락으로 목표 습도 정상 복귀
+          </span>
+          <span className="font-mono text-[11px] text-rose-700 tabular-nums shrink-0">
+            {nightRhSafety?.condensationRisk
+              ? `여유 ${nightRhSafety.dewMarginC.toFixed(2)}°C < 1.5°C`
+              : `RH ${input.rh_in.toFixed(1)}% ≥ 85%`}
+          </span>
         </div>
       )}
 

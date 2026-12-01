@@ -9,7 +9,7 @@ import {
   STAGES_9S,
   PERIODS_9P,
 } from '../engine/enthalpyEngine';
-import { DailyStrategyConfig } from '../engine/dailyStrategy';
+import { DailyStrategyConfig, NightRhSafetyStatus } from '../engine/dailyStrategy';
 import { DailyStrategySection } from './DailyStrategySection';
 
 interface TopControlPanelProps {
@@ -23,6 +23,8 @@ interface TopControlPanelProps {
   strategy: DailyStrategyConfig;
   savedStrategies: DailyStrategyConfig[];
   strategyLinked: boolean;
+  nightRhSafety: NightRhSafetyStatus;
+  nightRhInterlockReverted: boolean;
   onSelectScenario: (scenarioId: string) => void;
   onSelectStagePeriod: (stageId: string, periodId: string) => void;
   onChangeInput: (patch: Partial<EnvInput>) => void;
@@ -147,6 +149,8 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   strategy,
   savedStrategies,
   strategyLinked,
+  nightRhSafety,
+  nightRhInterlockReverted,
   onSelectScenario,
   onSelectStagePeriod,
   onChangeInput,
@@ -531,6 +535,8 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
         strategy={strategy}
         savedStrategies={savedStrategies}
         strategyLinked={strategyLinked}
+        nightRhSafety={nightRhSafety}
+        nightRhInterlockReverted={nightRhInterlockReverted}
         onToggleStrategyLinked={onToggleStrategyLinked}
         onSelectStrategy={onSelectStrategy}
         onUpdateStrategy={onUpdateStrategy}

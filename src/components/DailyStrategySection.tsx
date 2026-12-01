@@ -3,11 +3,13 @@ import { BookmarkCheck, Trash2, RotateCcw, Link2, AlertTriangle } from 'lucide-r
 import {
   DailyStrategyConfig,
   DailyTrajectoryPoint,
+  NightRhSafetyStatus,
   PERIOD_TO_ZONE,
   STRATEGY_ZONES,
   StrategyTab,
   StrategyZoneId,
   ZoneAdjustments,
+  computeDailyChartTimeline,
   computeDailyTrajectory,
   formatHourToHHMM,
 } from '../engine/dailyStrategy';
@@ -20,6 +22,8 @@ interface DailyStrategySectionProps {
   strategy: DailyStrategyConfig;
   savedStrategies: DailyStrategyConfig[];
   strategyLinked: boolean;
+  nightRhSafety: NightRhSafetyStatus;
+  nightRhInterlockReverted: boolean;
   onToggleStrategyLinked: () => void;
   onSelectStrategy: (strategyId: string) => void;
   onUpdateStrategy: (next: DailyStrategyConfig) => void;
@@ -51,6 +55,8 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
   strategy,
   savedStrategies,
   strategyLinked,
+  nightRhSafety,
+  nightRhInterlockReverted,
   onToggleStrategyLinked,
   onSelectStrategy,
   onUpdateStrategy,
@@ -67,8 +73,19 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
   const activeZoneId = PERIOD_TO_ZONE[selectedPeriodId] ?? 'Z2';
 
   const trajectory: DailyTrajectoryPoint[] = useMemo(
-    () => computeDailyTrajectory(selectedStageId, strategy, altitudeM),
-    [selectedStageId, strategy, altitudeM]
+    () =>
+      computeDailyTrajectory(selectedStageId, strategy, altitudeM, {
+        nightRhInterlockActive: nightRhInterlockReverted,
+      }),
+    [selectedStageId, strategy, altitudeM, nightRhInterlockReverted]
+  );
+
+  const chartTimeline = useMemo(
+    () =>
+      computeDailyChartTimeline(selectedStageId, strategy, altitudeM, {
+        nightRhInterlockActive: nightRhInterlockReverted,
+      }),
+    [selectedStageId, strategy, altitudeM, nightRhInterlockReverted]
   );
 
   const activePoint =
@@ -100,9 +117,13 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
 
   // 그래프 Y축 스케일 및 SVG 경로 생성
   const chartData = useMemo(() => {
+    const timelinePts = chartTimeline.points;
     const buildPath = (vals: number[], min: number, max: number) =>
-      trajectory
-        .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${mapHourX(pt.midHour).toFixed(1)},${mapValY(vals[idx], min, max).toFixed(1)}`)
+      timelinePts
+        .map(
+          (pt, idx) =>
+            `${idx === 0 ? 'M' : 'L'} ${mapHourX(pt.hour).toFixed(1)},${mapValY(vals[idx], min, max).toFixed(1)}`
+        )
         .join(' ');
 
     if (activeTab === 'temp_rh') {
@@ -119,10 +140,10 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
         secondaryMax: rhMax,
         secondaryTicks: [40, 55, 70, 85],
         secondaryUnit: '%',
-        basePrimaryPath: buildPath(trajectory.map((p) => p.t_base), tMin, tMax),
-        stratPrimaryPath: buildPath(trajectory.map((p) => p.t_target), tMin, tMax),
-        baseSecondaryPath: buildPath(trajectory.map((p) => p.rh_base), rhMin, rhMax),
-        stratSecondaryPath: buildPath(trajectory.map((p) => p.rh_target), rhMin, rhMax),
+        basePrimaryPath: buildPath(timelinePts.map((p) => p.t_base), tMin, tMax),
+        stratPrimaryPath: buildPath(timelinePts.map((p) => p.t_target), tMin, tMax),
+        baseSecondaryPath: buildPath(timelinePts.map((p) => p.rh_base), rhMin, rhMax),
+        stratSecondaryPath: buildPath(timelinePts.map((p) => p.rh_target), rhMin, rhMax),
       };
     }
 
@@ -134,8 +155,8 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
         primaryMax: lMax,
         primaryTicks: [0, 400, 800, 1200, 1600],
         primaryUnit: 'μmol',
-        basePrimaryPath: buildPath(trajectory.map((p) => p.light_base), lMin, lMax),
-        stratPrimaryPath: buildPath(trajectory.map((p) => p.light_target), lMin, lMax),
+        basePrimaryPath: buildPath(timelinePts.map((p) => p.light_base), lMin, lMax),
+        stratPrimaryPath: buildPath(timelinePts.map((p) => p.light_target), lMin, lMax),
       };
     }
 
@@ -146,10 +167,10 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
       primaryMax: cMax,
       primaryTicks: [400, 600, 800, 1000, 1200],
       primaryUnit: 'ppm',
-      basePrimaryPath: buildPath(trajectory.map((p) => p.co2_base), cMin, cMax),
-      stratPrimaryPath: buildPath(trajectory.map((p) => p.co2_target), cMin, cMax),
+      basePrimaryPath: buildPath(timelinePts.map((p) => p.co2_base), cMin, cMax),
+      stratPrimaryPath: buildPath(timelinePts.map((p) => p.co2_target), cMin, cMax),
     };
-  }, [activeTab, trajectory]);
+  }, [activeTab, chartTimeline]);
 
   const hoveredPoint = hoveredIdx !== null ? trajectory[hoveredIdx] ?? null : null;
 
@@ -172,6 +193,19 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
               {activePoint.vpd_target.toFixed(2)} kPa · h_target {activePoint.h_target.toFixed(1)} kJ/kg)
             </span>
           </p>
+          {nightRhInterlockReverted && (
+            <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded px-2.5 py-1">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span>결로/과습 안전 인터락으로 목표 습도 정상 복귀</span>
+              <span className="font-mono text-[11px] font-normal text-rose-700">
+                (
+                {nightRhSafety.condensationRisk
+                  ? `결로여유 ${nightRhSafety.dewMarginC.toFixed(2)}°C < 1.5°C`
+                  : '실내 RH ≥ 85%'}
+                )
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -460,6 +494,29 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                 </g>
               ))}
 
+              {/* 야간 습도 상향 제한 종료 시각 기준선 */}
+              {activeTab === 'temp_rh' && chartTimeline.nightRhCutoffHour !== null && (
+                <g>
+                  <line
+                    x1={mapHourX(chartTimeline.nightRhCutoffHour)}
+                    y1={PAD_T}
+                    x2={mapHourX(chartTimeline.nightRhCutoffHour)}
+                    y2={CHART_H - PAD_B}
+                    stroke="#0891b2"
+                    strokeWidth="1.2"
+                    strokeDasharray="2 2"
+                  />
+                  <text
+                    x={mapHourX(chartTimeline.nightRhCutoffHour) - 3}
+                    y={PAD_T + 22}
+                    textAnchor="end"
+                    className="fill-cyan-700 font-mono text-[8.5px] font-semibold"
+                  >
+                    상향종료 {formatHourToHHMM(chartTimeline.nightRhCutoffHour)}
+                  </text>
+                </g>
+              )}
+
               {/* Y축 눈금 (좌측 기본) */}
               {chartData.primaryTicks.map((tick) => {
                 const y = mapValY(tick, chartData.primaryMin, chartData.primaryMax);
@@ -657,6 +714,11 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                     <span>
                       {hoveredPoint.rh_base.toFixed(0)} →{' '}
                       <strong className="text-cyan-300">{hoveredPoint.rh_target.toFixed(0)}%</strong>
+                      {hoveredPoint.rh_reverted_by_interlock
+                        ? ' (안전인터락 복귀)'
+                        : hoveredPoint.rh_reverted_by_time_limit
+                          ? ' (시간제한 복귀)'
+                          : ''}
                     </span>
                   </div>
                   <div className="flex justify-between gap-3">
@@ -688,7 +750,10 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
             const adj = strategy.zones[zone.id];
             const isZoneActive = zone.id === activeZoneId;
             const zonePts = trajectory.filter((p) => p.zoneId === zone.id);
-            const rep = zonePts[0];
+            const rep =
+              zonePts.find((p) => p.periodId === selectedPeriodId) ??
+              zonePts.find((p) => p.periodId === 'P8') ??
+              zonePts[0];
             const hasCaution = zonePts.some((p) => p.condensation_caution);
 
             return (
@@ -728,49 +793,120 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
                 </div>
 
                 {activeTab === 'temp_rh' && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-slate-600">온도 조정 ΔT</span>
-                        <span className="font-mono font-semibold text-blue-700 tabular-nums">
-                          {adj.delta_t_c >= 0 ? '+' : ''}
-                          {adj.delta_t_c.toFixed(1)}°C
-                        </span>
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-slate-600">온도 조정 ΔT</span>
+                          <span className="font-mono font-semibold text-blue-700 tabular-nums">
+                            {adj.delta_t_c >= 0 ? '+' : ''}
+                            {adj.delta_t_c.toFixed(1)}°C
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-3}
+                          max={3}
+                          step={0.5}
+                          value={adj.delta_t_c}
+                          aria-label={`${zone.name} 온도 조정`}
+                          onChange={(e) =>
+                            updateZoneField(zone.id, 'delta_t_c', parseFloat(e.target.value))
+                          }
+                          className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+                        />
                       </div>
-                      <input
-                        type="range"
-                        min={-3}
-                        max={3}
-                        step={0.5}
-                        value={adj.delta_t_c}
-                        aria-label={`${zone.name} 온도 조정`}
-                        onChange={(e) =>
-                          updateZoneField(zone.id, 'delta_t_c', parseFloat(e.target.value))
-                        }
-                        className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-slate-600">습도 조정 ΔRH</span>
-                        <span className="font-mono font-semibold text-cyan-700 tabular-nums">
-                          {adj.delta_rh_pct >= 0 ? '+' : ''}
-                          {adj.delta_rh_pct.toFixed(0)}%p
-                        </span>
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-slate-600">습도 조정 ΔRH</span>
+                          <span className="font-mono font-semibold text-cyan-700 tabular-nums">
+                            {adj.delta_rh_pct >= 0 ? '+' : ''}
+                            {adj.delta_rh_pct.toFixed(0)}%p
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={-12}
+                          max={12}
+                          step={1}
+                          value={adj.delta_rh_pct}
+                          aria-label={`${zone.name} 습도 조정`}
+                          onChange={(e) =>
+                            updateZoneField(zone.id, 'delta_rh_pct', parseFloat(e.target.value))
+                          }
+                          className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+                        />
                       </div>
-                      <input
-                        type="range"
-                        min={-12}
-                        max={12}
-                        step={1}
-                        value={adj.delta_rh_pct}
-                        aria-label={`${zone.name} 습도 조정`}
-                        onChange={(e) =>
-                          updateZoneField(zone.id, 'delta_rh_pct', parseFloat(e.target.value))
-                        }
-                        className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
-                      />
                     </div>
+
+                    {zone.id === 'Z4' && (
+                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <label className="inline-flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={strategy.nightRhLimitEnabled}
+                            onChange={(e) =>
+                              onUpdateStrategy({
+                                ...strategy,
+                                nightRhLimitEnabled: e.target.checked,
+                              })
+                            }
+                            className="rounded border-slate-300 text-blue-600"
+                          />
+                          <span>야간 습도 상향 시간 제한</span>
+                        </label>
+
+                        <div
+                          className={`flex items-center gap-1.5 ${
+                            strategy.nightRhLimitEnabled ? 'opacity-100' : 'opacity-50'
+                          }`}
+                        >
+                          <span className="text-slate-500">최대 허용</span>
+                          <div className="inline-flex border border-slate-200 rounded overflow-hidden">
+                            {[2, 3].map((hr) => (
+                              <button
+                                key={hr}
+                                type="button"
+                                disabled={!strategy.nightRhLimitEnabled}
+                                onClick={() =>
+                                  onUpdateStrategy({
+                                    ...strategy,
+                                    nightRhMaxHours: hr,
+                                  })
+                                }
+                                className={`px-1.5 py-0.5 font-mono text-[11px] cursor-pointer disabled:cursor-not-allowed ${
+                                  strategy.nightRhMaxHours === hr
+                                    ? 'bg-blue-600 text-white font-semibold'
+                                    : 'bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                {hr}시간
+                              </button>
+                            ))}
+                          </div>
+                          <input
+                            type="number"
+                            min={1}
+                            max={6}
+                            step={0.5}
+                            disabled={!strategy.nightRhLimitEnabled}
+                            value={strategy.nightRhMaxHours}
+                            aria-label="야간 습도 상향 최대 허용 시간"
+                            onChange={(e) => {
+                              const parsed = parseFloat(e.target.value);
+                              if (!Number.isNaN(parsed)) {
+                                onUpdateStrategy({
+                                  ...strategy,
+                                  nightRhMaxHours: Math.max(1, Math.min(6, parsed)),
+                                });
+                              }
+                            }}
+                            className="w-12 text-right font-mono text-[11px] font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1 py-0.5 tabular-nums focus:outline-none focus:border-blue-600 disabled:cursor-not-allowed"
+                          />
+                          <span className="text-slate-500">시간</span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
