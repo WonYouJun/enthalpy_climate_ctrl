@@ -525,25 +525,99 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
         </div>
       </div>
 
-      {/* 추가 습공기 정밀 지표 테이블 */}
-      <div className="grid grid-cols-2 gap-2 text-xs border-t border-slate-200 pt-3">
-        <div className="flex justify-between">
-          <span className="text-slate-500">실내 VPD / 목표</span>
-          <span className="font-mono font-semibold text-slate-800 tabular-nums">
-            {layer1.vpd_in_kpa.toFixed(2)} / {input.vpd_target.toFixed(2)} kPa
-          </span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-slate-500">이슬점 / 결로여유</span>
-          <span
-            className={`font-mono font-semibold tabular-nums ${
-              layer1.condensation_risk ? 'text-rose-600' : 'text-slate-800'
-            }`}
-          >
-            {layer1.t_dew_in_c.toFixed(1)}°C (Δ{layer1.dew_margin_c.toFixed(2)}°C)
-          </span>
-        </div>
-      </div>
+      {/* 추가 습공기 정밀 지표 카드 (실내 VPD / 목표 & 이슬점 / 결로여유) */}
+      {(() => {
+        const vpdDiff = layer1.vpd_in_kpa - input.vpd_target;
+        const isVpdLow = vpdDiff < -0.2 || layer1.vpd_in_kpa < 0.45;
+        const isVpdHigh = !isVpdLow && (vpdDiff > 0.25 || layer1.vpd_in_kpa > 1.5);
+        const vpdStatus = isVpdLow
+          ? {
+              label: '과습 (저VPD)',
+              cardClass: 'bg-sky-50/75 border-sky-300',
+              badgeClass: 'bg-sky-100 text-sky-800 border-sky-300',
+              valueClass: 'text-sky-700',
+            }
+          : isVpdHigh
+            ? {
+                label: '과건조 (고VPD)',
+                cardClass: 'bg-amber-50/80 border-amber-300',
+                badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
+                valueClass: 'text-amber-700',
+              }
+            : {
+                label: '적정 VPD',
+                cardClass: 'bg-emerald-50/50 border-emerald-200',
+                badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                valueClass: 'text-emerald-700',
+              };
+
+        const isCondRisk = layer1.condensation_risk || layer1.dew_margin_c < 1.5;
+        const dewStatus = isCondRisk
+          ? {
+              label: '결로 위험',
+              cardClass: 'bg-rose-50/85 border-rose-300',
+              badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+              valueClass: 'text-rose-700',
+            }
+          : {
+              label: '결로 안정',
+              cardClass: 'bg-emerald-50/50 border-emerald-200',
+              badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+              valueClass: 'text-emerald-700',
+            };
+
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-200 pt-3.5">
+            {/* 카드 1: 실내 VPD / 목표 */}
+            <div className={`border rounded-md p-3 space-y-1.5 ${vpdStatus.cardClass}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">실내 VPD / 목표</span>
+                <span
+                  className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${vpdStatus.badgeClass}`}
+                >
+                  {vpdStatus.label}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                <span className={`font-mono text-xl font-extrabold tabular-nums ${vpdStatus.valueClass}`}>
+                  {layer1.vpd_in_kpa.toFixed(2)}
+                  <span className="text-xs font-semibold text-slate-600 ml-1">kPa</span>
+                </span>
+                <span className="font-mono text-sm font-bold text-slate-700 tabular-nums">
+                  / 목표 {input.vpd_target.toFixed(2)}
+                </span>
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                목표 편차 {vpdDiff >= 0 ? '+' : ''}
+                {vpdDiff.toFixed(2)} kPa
+              </div>
+            </div>
+
+            {/* 카드 2: 이슬점 / 결로여유 */}
+            <div className={`border rounded-md p-3 space-y-1.5 ${dewStatus.cardClass}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800">이슬점 / 결로여유</span>
+                <span
+                  className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${dewStatus.badgeClass}`}
+                >
+                  {dewStatus.label}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2 pt-0.5">
+                <span className={`font-mono text-xl font-extrabold tabular-nums ${dewStatus.valueClass}`}>
+                  Δ{layer1.dew_margin_c.toFixed(2)}°C
+                </span>
+                <span className="font-mono text-sm font-bold text-slate-700 tabular-nums">
+                  이슬점 {layer1.t_dew_in_c.toFixed(1)}°C
+                </span>
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                t_leaf - t_dew (기준 ≥ 1.50°C)
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 };
