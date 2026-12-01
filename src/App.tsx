@@ -15,6 +15,14 @@ import { TopControlPanel } from './components/TopControlPanel';
 import { PsychrometricPanel } from './components/PsychrometricPanel';
 import { CycleLogEntry, DecisionLogPanel } from './components/DecisionLogPanel';
 import { GreenhouseCrossSection } from './components/GreenhouseCrossSection';
+import {
+  BUILTIN_STRATEGIES,
+  DailyStrategyConfig,
+  cloneZones,
+  computeDailyTrajectory,
+  loadSavedStrategies,
+  persistSavedStrategies,
+} from './engine/dailyStrategy';
 
 const DEFAULT_SCENARIO = SCENARIO_PRESETS[0];
 
@@ -50,9 +58,33 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
   };
 }
 
+function applyStrategyTargetToInput(
+  inp: EnvInput,
+  stageId: string,
+  periodId: string,
+  strategy: DailyStrategyConfig
+): EnvInput {
+  const trajectory = computeDailyTrajectory(stageId, strategy, inp.altitude_m);
+  const pt = trajectory.find((p) => p.periodId === periodId);
+  if (!pt) return inp;
+  return {
+    ...inp,
+    t_target: pt.t_target,
+    vpd_target: pt.vpd_target,
+    dynamic_lsp: pt.dynamic_lsp_target,
+    co2_in: pt.co2_target,
+  };
+}
+
 export default function App() {
   const [sim, setSim] = useState<SimState>(() => buildInitialSimState(DEFAULT_SCENARIO));
   const [isAutoRunning, setIsAutoRunning] = useState<boolean>(false);
+  const [savedStrategies, setSavedStrategies] = useState<DailyStrategyConfig[]>(() => [
+    ...BUILTIN_STRATEGIES,
+    ...loadSavedStrategies(),
+  ]);
+  const [activeStrategy, setActiveStrategy] = useState<DailyStrategyConfig>(BUILTIN_STRATEGIES[0]);
+  const [strategyLinked, setStrategyLinked] = useState<boolean>(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
   const scrollToPanel = useCallback((e: MouseEvent<HTMLAnchorElement>, panelId: string) => {
@@ -90,6 +122,7 @@ export default function App() {
     const found = SCENARIO_PRESETS.find((s) => s.id === scenarioId);
     if (!found) return;
     setIsAutoRunning(false);
+    setStrategyLinked(false);
     setSim(buildInitialSimState(found));
   };
 
@@ -104,12 +137,15 @@ export default function App() {
     );
 
     setSim((prev) => {
-      const patched: EnvInput = {
+      const basePatched: EnvInput = {
         ...prev.input,
         t_target: nextTargetTemp,
         vpd_target: nextTargetVpd,
         dynamic_lsp: period.dynamic_lsp,
       };
+      const patched = strategyLinked
+        ? applyStrategyTargetToInput(basePatched, stageId, periodId, activeStrategy)
+        : basePatched;
       const synced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
       return {
         ...prev,
@@ -123,9 +159,111 @@ export default function App() {
     });
   };
 
+  const applyStrategyAndSync = useCallback(
+    (nextStrategy: DailyStrategyConfig, shouldLink = true) => {
+      setActiveStrategy(nextStrategy);
+      if (shouldLink) {
+        setStrategyLinked(true);
+      }
+      if (!shouldLink) return;
+
+      setSim((prev) => {
+        const patched = applyStrategyTargetToInput(
+          prev.input,
+          prev.selectedStageId,
+          prev.selectedPeriodId,
+          nextStrategy
+        );
+        const synced = syncOperatingFlags(
+          patched,
+          getPeriodIsNight(prev.selectedPeriodId),
+          prev.flagOverrides
+        );
+        return {
+          ...prev,
+          activeScenarioId: 'custom',
+          input: synced.nextInput,
+          flagOverrides: synced.nextOverrides,
+          flagStatuses: synced.statuses,
+        };
+      });
+    },
+    []
+  );
+
+  const handleToggleStrategyLinked = () => {
+    const nextLinked = !strategyLinked;
+    setStrategyLinked(nextLinked);
+    if (nextLinked) {
+      applyStrategyAndSync(activeStrategy, true);
+    }
+  };
+
+  const handleSelectStrategy = (strategyId: string) => {
+    const found = savedStrategies.find((s) => s.id === strategyId);
+    if (!found) return;
+    const cloned: DailyStrategyConfig = {
+      ...found,
+      zones: cloneZones(found.zones),
+    };
+    applyStrategyAndSync(cloned, true);
+  };
+
+  const handleUpdateStrategy = (nextStrategy: DailyStrategyConfig) => {
+    applyStrategyAndSync(nextStrategy, true);
+  };
+
+  const handleSaveStrategy = (name: string) => {
+    const existingCustom = savedStrategies.find(
+      (s) => !s.isBuiltin && s.name.trim() === name.trim()
+    );
+    const savedItem: DailyStrategyConfig = {
+      id: existingCustom ? existingCustom.id : `custom_${Date.now()}`,
+      name: name.trim(),
+      isBuiltin: false,
+      sunriseHour: activeStrategy.sunriseHour,
+      sunsetHour: activeStrategy.sunsetHour,
+      zones: cloneZones(activeStrategy.zones),
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    const nextList = existingCustom
+      ? savedStrategies.map((s) => (s.id === existingCustom.id ? savedItem : s))
+      : [...savedStrategies, savedItem];
+
+    setSavedStrategies(nextList);
+    persistSavedStrategies(nextList);
+    applyStrategyAndSync(savedItem, true);
+  };
+
+  const handleDeleteStrategy = (strategyId: string) => {
+    const target = savedStrategies.find((s) => s.id === strategyId);
+    if (!target || target.isBuiltin) return;
+    const nextList = savedStrategies.filter((s) => s.id !== strategyId);
+    setSavedStrategies(nextList);
+    persistSavedStrategies(nextList);
+    applyStrategyAndSync({ ...BUILTIN_STRATEGIES[0], zones: cloneZones() }, true);
+  };
+
+  const handleResetStrategyToBaseline = () => {
+    const resetCfg: DailyStrategyConfig = {
+      ...activeStrategy,
+      zones: cloneZones(),
+    };
+    applyStrategyAndSync(resetCfg, true);
+  };
+
   const handleChangeInput = (patch: Partial<EnvInput>) => {
     setSim((prev) => {
-      const merged: EnvInput = { ...prev.input, ...patch };
+      const rawMerged: EnvInput = { ...prev.input, ...patch };
+      const merged =
+        strategyLinked && patch.altitude_m !== undefined
+          ? applyStrategyTargetToInput(
+              rawMerged,
+              prev.selectedStageId,
+              prev.selectedPeriodId,
+              activeStrategy
+            )
+          : rawMerged;
       const synced = syncOperatingFlags(
         merged,
         getPeriodIsNight(prev.selectedPeriodId),
@@ -238,6 +376,7 @@ export default function App() {
 
   const handleReset = () => {
     setIsAutoRunning(false);
+    setStrategyLinked(false);
     const base =
       SCENARIO_PRESETS.find((s) => s.id === sim.activeScenarioId) ?? DEFAULT_SCENARIO;
     setSim(buildInitialSimState(base));
@@ -301,6 +440,9 @@ export default function App() {
           activeScenarioId={sim.activeScenarioId}
           isAutoRunning={isAutoRunning}
           cycleMinute={sim.cycleMinute}
+          strategy={activeStrategy}
+          savedStrategies={savedStrategies}
+          strategyLinked={strategyLinked}
           onSelectScenario={handleSelectScenario}
           onSelectStagePeriod={handleSelectStagePeriod}
           onChangeInput={handleChangeInput}
@@ -308,6 +450,12 @@ export default function App() {
           onStepMinute={handleStepMinute}
           onToggleAutoRun={() => setIsAutoRunning((v) => !v)}
           onReset={handleReset}
+          onToggleStrategyLinked={handleToggleStrategyLinked}
+          onSelectStrategy={handleSelectStrategy}
+          onUpdateStrategy={handleUpdateStrategy}
+          onSaveStrategy={handleSaveStrategy}
+          onDeleteStrategy={handleDeleteStrategy}
+          onResetStrategyToBaseline={handleResetStrategyToBaseline}
         />
 
         {/* 하단 3열 패널: 좌측(습공기선도·현열/잠열) · 중앙(Layer 1→2→3 판정) · 우측(온실 단면) */}

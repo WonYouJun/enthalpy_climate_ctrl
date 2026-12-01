@@ -9,6 +9,8 @@ import {
   STAGES_9S,
   PERIODS_9P,
 } from '../engine/enthalpyEngine';
+import { DailyStrategyConfig } from '../engine/dailyStrategy';
+import { DailyStrategySection } from './DailyStrategySection';
 
 interface TopControlPanelProps {
   input: EnvInput;
@@ -18,6 +20,9 @@ interface TopControlPanelProps {
   activeScenarioId: string;
   isAutoRunning: boolean;
   cycleMinute: number;
+  strategy: DailyStrategyConfig;
+  savedStrategies: DailyStrategyConfig[];
+  strategyLinked: boolean;
   onSelectScenario: (scenarioId: string) => void;
   onSelectStagePeriod: (stageId: string, periodId: string) => void;
   onChangeInput: (patch: Partial<EnvInput>) => void;
@@ -25,6 +30,12 @@ interface TopControlPanelProps {
   onStepMinute: () => void;
   onToggleAutoRun: () => void;
   onReset: () => void;
+  onToggleStrategyLinked: () => void;
+  onSelectStrategy: (strategyId: string) => void;
+  onUpdateStrategy: (next: DailyStrategyConfig) => void;
+  onSaveStrategy: (name: string) => void;
+  onDeleteStrategy: (strategyId: string) => void;
+  onResetStrategyToBaseline: () => void;
 }
 
 interface SliderRowProps {
@@ -133,6 +144,9 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   activeScenarioId,
   isAutoRunning,
   cycleMinute,
+  strategy,
+  savedStrategies,
+  strategyLinked,
   onSelectScenario,
   onSelectStagePeriod,
   onChangeInput,
@@ -140,6 +154,12 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   onStepMinute,
   onToggleAutoRun,
   onReset,
+  onToggleStrategyLinked,
+  onSelectStrategy,
+  onUpdateStrategy,
+  onSaveStrategy,
+  onDeleteStrategy,
+  onResetStrategyToBaseline,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const currentStage = STAGES_9S.find((s) => s.id === selectedStageId) ?? STAGES_9S[7];
@@ -502,6 +522,23 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* 오늘 하루 목표 시나리오 궤적 그래프 & 4구간 에너지 전략 설정 */}
+      <DailyStrategySection
+        selectedStageId={selectedStageId}
+        selectedPeriodId={selectedPeriodId}
+        altitudeM={input.altitude_m}
+        strategy={strategy}
+        savedStrategies={savedStrategies}
+        strategyLinked={strategyLinked}
+        onToggleStrategyLinked={onToggleStrategyLinked}
+        onSelectStrategy={onSelectStrategy}
+        onUpdateStrategy={onUpdateStrategy}
+        onSaveStrategy={onSaveStrategy}
+        onDeleteStrategy={onDeleteStrategy}
+        onResetStrategyToBaseline={onResetStrategyToBaseline}
+        onSelectPeriod={(periodId) => onSelectStagePeriod(selectedStageId, periodId)}
+      />
     </section>
   );
 };

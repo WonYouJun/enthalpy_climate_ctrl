@@ -1,0 +1,341 @@
+import {
+  PERIODS_9P,
+  STAGES_9S,
+  calcEnthalpyKjKg,
+  calcHumidityRatio,
+  calcLocalPressureHpa,
+  solveRhFromVpdKpa,
+} from './enthalpyEngine';
+
+export type StrategyTab = 'temp_rh' | 'light' | 'co2';
+export type StrategyZoneId = 'Z1' | 'Z2' | 'Z3' | 'Z4';
+
+export interface ZoneAdjustments {
+  /** 목표 온도 상대 조정 ΔT (°C) */
+  delta_t_c: number;
+  /** 목표 상대습도 상대 조정 ΔRH (%p) */
+  delta_rh_pct: number;
+  /** 광량/보광·차광 배율 (1.0 = 9P 기준선 100%) */
+  light_scale: number;
+  /** CO2 목표 배율 (1.0 = 9P 기준선 100%) */
+  co2_scale: number;
+}
+
+export interface StrategyZoneMeta {
+  id: StrategyZoneId;
+  name: string;
+  subtitle: string;
+  periodIds: string[];
+}
+
+export const STRATEGY_ZONES: StrategyZoneMeta[] = [
+  {
+    id: 'Z1',
+    name: '구간 1 · 조조·오전 전환',
+    subtitle: 'P2 예열 · P3 기공 개방 · P4 승온',
+    periodIds: ['P2', 'P3', 'P4'],
+  },
+  {
+    id: 'Z2',
+    name: '구간 2 · 주간 중심 피크',
+    subtitle: 'P5 광합성 피크 구간',
+    periodIds: ['P5'],
+  },
+  {
+    id: 'Z3',
+    name: '구간 3 · 오후 고온 허용',
+    subtitle: 'P6 고온 완충 · P7 일몰 전 전류',
+    periodIds: ['P6', 'P7'],
+  },
+  {
+    id: 'Z4',
+    name: '구간 4 · 야간 보온·습도 허용',
+    subtitle: 'P8 방열억제 · P9 전류 · P1 심야',
+    periodIds: ['P8', 'P9', 'P1'],
+  },
+];
+
+export const PERIOD_TO_ZONE: Record<string, StrategyZoneId> = {
+  P1: 'Z4',
+  P2: 'Z1',
+  P3: 'Z1',
+  P4: 'Z1',
+  P5: 'Z2',
+  P6: 'Z3',
+  P7: 'Z3',
+  P8: 'Z4',
+  P9: 'Z4',
+};
+
+export interface DailyStrategyConfig {
+  id: string;
+  name: string;
+  isBuiltin?: boolean;
+  sunriseHour: number;
+  sunsetHour: number;
+  zones: Record<StrategyZoneId, ZoneAdjustments>;
+  updatedAt: string;
+}
+
+export interface DailyTrajectoryPoint {
+  periodId: string;
+  periodLabel: string;
+  zoneId: StrategyZoneId;
+  zoneName: string;
+  startHour: number;
+  endHour: number;
+  midHour: number;
+  timeRangeLabel: string;
+  isNight: boolean;
+  // 9P 표준 기준선
+  t_base: number;
+  rh_base: number;
+  vpd_base: number;
+  h_base: number;
+  light_base: number;
+  dynamic_lsp_base: number;
+  co2_base: number;
+  // 전략 적용 목표치
+  t_target: number;
+  rh_target: number;
+  vpd_target: number;
+  h_target: number;
+  light_target: number;
+  dynamic_lsp_target: number;
+  co2_target: number;
+  // 안전 점검
+  dew_margin_target: number;
+  condensation_caution: boolean;
+}
+
+const DEFAULT_ZONE_ADJ: ZoneAdjustments = {
+  delta_t_c: 0,
+  delta_rh_pct: 0,
+  light_scale: 1.0,
+  co2_scale: 1.0,
+};
+
+export function cloneZones(
+  zones?: Partial<Record<StrategyZoneId, Partial<ZoneAdjustments>>>
+): Record<StrategyZoneId, ZoneAdjustments> {
+  return {
+    Z1: { ...DEFAULT_ZONE_ADJ, ...zones?.Z1 },
+    Z2: { ...DEFAULT_ZONE_ADJ, ...zones?.Z2 },
+    Z3: { ...DEFAULT_ZONE_ADJ, ...zones?.Z3 },
+    Z4: { ...DEFAULT_ZONE_ADJ, ...zones?.Z4 },
+  };
+}
+
+export const BUILTIN_STRATEGIES: DailyStrategyConfig[] = [
+  {
+    id: 'builtin_standard_9p',
+    name: '표준 9P 기준선 (무조정)',
+    isBuiltin: true,
+    sunriseHour: 6.5,
+    sunsetHour: 18.5,
+    zones: cloneZones(),
+    updatedAt: '2026-01-01',
+  },
+  {
+    id: 'builtin_sealy_energy_save',
+    name: '실리 에너지 절감·고온완충 전략',
+    isBuiltin: true,
+    sunriseHour: 6.5,
+    sunsetHour: 18.5,
+    zones: cloneZones({
+      Z1: { delta_t_c: -0.5, delta_rh_pct: 2, light_scale: 1.0, co2_scale: 1.0 },
+      Z2: { delta_t_c: 0.5, delta_rh_pct: 3, light_scale: 0.85, co2_scale: 0.95 },
+      Z3: { delta_t_c: 1.5, delta_rh_pct: 4, light_scale: 0.80, co2_scale: 0.85 },
+      Z4: { delta_t_c: -1.0, delta_rh_pct: 3, light_scale: 1.0, co2_scale: 0.90 },
+    }),
+    updatedAt: '2026-01-01',
+  },
+  {
+    id: 'builtin_high_assimilation',
+    name: '고광합성·다수확 집중 전략',
+    isBuiltin: true,
+    sunriseHour: 6.5,
+    sunsetHour: 18.5,
+    zones: cloneZones({
+      Z1: { delta_t_c: 0.5, delta_rh_pct: -2, light_scale: 1.15, co2_scale: 1.20 },
+      Z2: { delta_t_c: 0.0, delta_rh_pct: -3, light_scale: 1.10, co2_scale: 1.25 },
+      Z3: { delta_t_c: 0.5, delta_rh_pct: -2, light_scale: 1.05, co2_scale: 1.15 },
+      Z4: { delta_t_c: -0.5, delta_rh_pct: -2, light_scale: 1.0, co2_scale: 1.0 },
+    }),
+    updatedAt: '2026-01-01',
+  },
+];
+
+const STORAGE_KEY = 'enthalpy_sim_daily_strategies_v1';
+
+export function loadSavedStrategies(): DailyStrategyConfig[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string')
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        isBuiltin: false,
+        sunriseHour: typeof item.sunriseHour === 'number' ? item.sunriseHour : 6.5,
+        sunsetHour: typeof item.sunsetHour === 'number' ? item.sunsetHour : 18.5,
+        zones: cloneZones(item.zones),
+        updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : '',
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function persistSavedStrategies(strategies: DailyStrategyConfig[]): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const customOnly = strategies.filter((s) => !s.isBuiltin);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(customOnly));
+  } catch {
+    // 저장소 접근 제한 환경에서는 메모리 상태만 유지
+  }
+}
+
+const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+const round1 = (val: number) => Math.round(val * 10) / 10;
+const round2 = (val: number) => Math.round(val * 100) / 100;
+
+export function formatHourToHHMM(hour: number): string {
+  const clamped = clamp(hour, 0, 24);
+  const totalMins = Math.round(clamped * 60);
+  const hh = Math.floor(totalMins / 60);
+  const mm = totalMins % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function computePhotoperiodBounds(sunriseHour: number, sunsetHour: number): Record<string, [number, number]> {
+  const sr = clamp(sunriseHour, 4.5, 8.5);
+  const ss = clamp(sunsetHour, 16.0, 21.0);
+  const noon = (sr + ss) / 2;
+
+  const p1End = Math.max(2.0, sr - 2.5);
+  const p2End = sr;
+  const p3End = Math.min(noon - 1.5, sr + 2.0);
+  const p4End = Math.max(p3End + 1.0, noon - 1.5);
+  const p5End = Math.min(ss - 2.5, noon + 1.5);
+  const p6End = Math.max(p5End + 1.0, ss - 2.0);
+  const p7End = ss;
+  const p8End = Math.min(22.5, ss + 2.5);
+
+  return {
+    P1: [0, p1End],
+    P2: [p1End, p2End],
+    P3: [p2End, p3End],
+    P4: [p3End, p4End],
+    P5: [p4End, p5End],
+    P6: [p5End, p6End],
+    P7: [p6End, p7End],
+    P8: [p7End, p8End],
+    P9: [p8End, 24.0],
+  };
+}
+
+const DAYLIGHT_SHAPE: Record<string, number> = {
+  P1: 0,
+  P2: 0,
+  P3: 0.45,
+  P4: 0.78,
+  P5: 1.0,
+  P6: 0.88,
+  P7: 0.50,
+  P8: 0,
+  P9: 0,
+};
+
+const BASE_CO2_BY_PERIOD: Record<string, number> = {
+  P1: 430,
+  P2: 450,
+  P3: 650,
+  P4: 750,
+  P5: 820,
+  P6: 780,
+  P7: 620,
+  P8: 450,
+  P9: 430,
+};
+
+export function computeDailyTrajectory(
+  stageId: string,
+  strategy: DailyStrategyConfig,
+  altitudeM: number
+): DailyTrajectoryPoint[] {
+  const stage = STAGES_9S.find((s) => s.id === stageId) ?? STAGES_9S[7];
+  const pLocal = calcLocalPressureHpa(altitudeM);
+  const bounds = computePhotoperiodBounds(strategy.sunriseHour, strategy.sunsetHour);
+
+  return PERIODS_9P.map((period) => {
+    const zoneId = PERIOD_TO_ZONE[period.id] ?? 'Z2';
+    const zoneMeta = STRATEGY_ZONES.find((z) => z.id === zoneId) ?? STRATEGY_ZONES[1];
+    const adj = strategy.zones[zoneId] ?? DEFAULT_ZONE_ADJ;
+    const [startHour, endHour] = bounds[period.id] ?? [0, 24];
+    const midHour = (startHour + endHour) / 2;
+
+    // 1. 9P 표준 기준선
+    const tBase = round1(period.t_base + stage.t_offset);
+    const vpdBase = round2(clamp(stage.vpd_target + period.vpd_offset, 0.4, 1.6));
+    const rhBase = round1(solveRhFromVpdKpa(tBase, vpdBase));
+    const baseProps = calcHumidityRatio(rhBase, tBase, pLocal);
+    const hBase = round2(calcEnthalpyKjKg(tBase, baseProps.x).total);
+    const lightBase = period.is_night
+      ? 0
+      : Math.round(period.dynamic_lsp * (DAYLIGHT_SHAPE[period.id] ?? 0.7));
+    const co2Base = BASE_CO2_BY_PERIOD[period.id] ?? 600;
+
+    // 2. 상대 조정값 적용
+    const tTarget = round1(clamp(tBase + adj.delta_t_c, 12.0, 34.0));
+    const rhTarget = round1(clamp(rhBase + adj.delta_rh_pct, 30.0, 94.0));
+    const targetProps = calcHumidityRatio(rhTarget, tTarget, pLocal);
+    const vpdTarget = round2(clamp(targetProps.vpd_kpa, 0.3, 2.0));
+    const hTarget = round2(calcEnthalpyKjKg(tTarget, targetProps.x).total);
+
+    // 엽온을 보수적으로 목표온도 - 0.5°C로 가정한 결로 여유 점검 (실제 제어는 항상 1.5°C 안전 인터락 우선)
+    const dewMarginTarget = round2(tTarget - 0.5 - targetProps.t_dew);
+    const condensationCaution = dewMarginTarget < 1.5;
+
+    let lightTarget = Math.round(lightBase * adj.light_scale);
+    if (lightBase === 0 && adj.light_scale > 1.0 && (period.id === 'P2' || period.id === 'P8')) {
+      // 일출 전/일몰 직후 전환 구간 보광 배율(>100%) 시 보광등 투입량 반영
+      lightTarget = Math.round((adj.light_scale - 1.0) * 600);
+    }
+    const dynamicLspTarget = Math.round(clamp(period.dynamic_lsp * adj.light_scale, 400, 1800));
+    const co2Target = Math.round(clamp(co2Base * adj.co2_scale, 380, 1300));
+
+    return {
+      periodId: period.id,
+      periodLabel: period.label,
+      zoneId,
+      zoneName: zoneMeta.name,
+      startHour,
+      endHour,
+      midHour,
+      timeRangeLabel: `${formatHourToHHMM(startHour)}~${formatHourToHHMM(endHour)}`,
+      isNight: period.is_night,
+      t_base: tBase,
+      rh_base: rhBase,
+      vpd_base: vpdBase,
+      h_base: hBase,
+      light_base: lightBase,
+      dynamic_lsp_base: period.dynamic_lsp,
+      co2_base: co2Base,
+      t_target: tTarget,
+      rh_target: rhTarget,
+      vpd_target: vpdTarget,
+      h_target: hTarget,
+      light_target: lightTarget,
+      dynamic_lsp_target: dynamicLspTarget,
+      co2_target: co2Target,
+      dew_margin_target: dewMarginTarget,
+      condensation_caution: condensationCaution,
+    };
+  });
+}
