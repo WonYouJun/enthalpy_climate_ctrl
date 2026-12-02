@@ -122,10 +122,10 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200">
         <div>
           <div className="text-[11px] font-medium text-slate-500">
-            패널 3 · 3-Layer 제어 파이프라인 및 설비 상태
+            패널 3 · 3-Layer 제어 판단 및 구동기 목표
           </div>
           <h2 className="text-sm font-bold text-slate-900 mt-0.5">
-            Layer 1 → Layer 2 → Layer 3 판정 로그
+            Layer 1 → Layer 2 → Layer 3 제어 판정 로그
           </h2>
         </div>
         <div className="text-right">
@@ -177,11 +177,11 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
         </div>
       )}
 
-      {/* Layer 1: 엔탈피·현열/잠열·환기 가용성 진단 */}
+      {/* Layer 1: 제어 판단 플래그 (패널 2 진단 기반) */}
       <div className="border border-slate-200 rounded-md p-3">
         <div className="flex items-center justify-between gap-2 pb-2 mb-1.5 border-b border-slate-100">
           <span className="text-xs font-bold text-slate-900">
-            Layer 1 · 엔탈피 및 환기 제습 가용성 진단
+            Layer 1 · 제어 판정 플래그 (패널 2 진단 연계)
           </span>
           <span className="font-mono text-[11px] font-semibold text-blue-700">
             {report.layer1_code} · {report.layer1_label}
@@ -189,32 +189,32 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
         </div>
 
         <ConditionRow
-          label="엔탈피 유·불리"
-          formula="h_out vs h_in"
+          label="엔탈피 환기 판정"
+          formula="h_out < h_in"
           tone={layer1.enthalpy_favorable ? 'good' : 'warn'}
-          statusText={layer1.enthalpy_favorable ? '엔탈피 유리' : '엔탈피 불리'}
-          detail={`${layer1.h_out.toFixed(1)} vs ${layer1.h_in.toFixed(1)} kJ/kg`}
+          statusText={layer1.enthalpy_favorable ? '환기 유리' : '환기 불리'}
+          detail={layer1.enthalpy_favorable ? 'h_out < h_in' : 'h_out ≥ h_in'}
         />
         <ConditionRow
-          label="환기 제습 유·불리"
-          formula="x_out vs x_in"
+          label="환기 제습 판정"
+          formula="x_out < x_in"
           tone={layer1.can_dehumidify ? 'good' : 'warn'}
-          statusText={layer1.can_dehumidify ? '환기 제습 가능' : '환기 제습 불리'}
-          detail={`${(layer1.x_out * 1000).toFixed(2)} vs ${(layer1.x_in * 1000).toFixed(2)} g/kg`}
+          statusText={layer1.can_dehumidify ? '제습 가능' : '제습 불리'}
+          detail={layer1.can_dehumidify ? 'x_out < x_in' : 'x_out ≥ x_in'}
         />
         <ConditionRow
-          label="온도 냉각 유·불리"
-          formula="t_out vs t_in"
+          label="외기 냉각 판정"
+          formula="t_out < t_in"
           tone={layer1.can_cool_by_temp ? 'good' : 'warn'}
-          statusText={layer1.can_cool_by_temp ? '온도 냉각 가능' : '온도 냉각 불리'}
+          statusText={layer1.can_cool_by_temp ? '냉각 가능' : '냉각 불리'}
           detail={`${input.t_out.toFixed(1)} vs ${input.t_in.toFixed(1)}°C`}
         />
         <ConditionRow
-          label="결로 위험 경보"
-          formula="t_leaf - t_dew vs 1.5°C"
+          label="결로 경보 여부"
+          formula="기준 1.5°C"
           tone={layer1.condensation_risk ? 'danger' : 'good'}
-          statusText={layer1.condensation_risk ? '결로위험 경보' : '결로 여유 양호'}
-          detail={`${layer1.dew_margin_c.toFixed(2)}°C`}
+          statusText={layer1.condensation_risk ? '결로 경보 발동' : '경보 해제 (정상)'}
+          detail={`여유 ${layer1.dew_margin_c.toFixed(2)}°C`}
         />
 
         {layer1.enthalpy_favorable && !layer1.can_dehumidify && (

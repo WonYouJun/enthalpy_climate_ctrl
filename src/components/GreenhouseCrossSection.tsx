@@ -36,10 +36,10 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200">
         <div>
           <div className="text-[11px] font-medium text-slate-500">
-            패널 4 · 벤로(Venlo) 온실 단면 구동기 상태
+            패널 4 · 벤로(Venlo) 온실 단면 및 설비·구동기 상태
           </div>
           <h2 className="text-sm font-bold text-slate-900 mt-0.5">
-            스크린 1·2 및 천창 개도율 단면도
+            천창 · 스크린 1·2 · 설비 가동 단면도
           </h2>
         </div>
         <div className="text-right font-mono text-xs text-slate-600 tabular-nums">
@@ -328,6 +328,42 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
             )}
           </g>
 
+          {/* 순환 팬 (좌측 상부 공기 교반) */}
+          <g>
+            <rect
+              x="76"
+              y="196"
+              width="28"
+              height="24"
+              rx="2"
+              fill={report.circulation_fan_on ? '#d1fae5' : '#f1f5f9'}
+              stroke={report.circulation_fan_on ? '#059669' : '#64748b'}
+              strokeWidth="1.2"
+            />
+            <text x="90" y="206" textAnchor="middle" className="font-mono text-[7.5px] font-bold" fill="#0f172a">
+              FAN
+            </text>
+            <text
+              x="90"
+              y="216"
+              textAnchor="middle"
+              className="font-mono text-[7.5px] font-bold"
+              fill={report.circulation_fan_on ? '#047857' : '#64748b'}
+            >
+              {report.circulation_fan_on ? 'ON' : 'OFF'}
+            </text>
+            {report.circulation_fan_on && (
+              <path
+                d="M 106 208 Q 145 202 185 208"
+                fill="none"
+                stroke="#059669"
+                strokeWidth="1.6"
+                strokeDasharray="3 2"
+                markerEnd="url(#flow-out)"
+              />
+            )}
+          </g>
+
           {/* 천창 개도율 HUD 라벨 */}
           <g>
             <text
@@ -350,28 +386,18 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
             </text>
           </g>
 
-          {/* 결로 경고 오버레이 */}
-          {layer1.condensation_risk && (
-            <g>
-              <rect x="135" y="198" width="190" height="22" rx="3" fill="#fff1f2" stroke="#e11d48" strokeWidth="1" />
-              <text x="230" y="213" textAnchor="middle" className="text-[10px] font-bold" fill="#be123c">
-                결로 위험: t_leaf - t_dew = {layer1.dew_margin_c.toFixed(2)}°C
-              </text>
-            </g>
-          )}
-
           {/* 하단 지반 텍스트 */}
           <text x="16" y="328" className="font-mono text-[10px] font-semibold" fill="#1e293b">
-            실내 {input.t_in.toFixed(1)}°C / {input.rh_in.toFixed(0)}% · 엽온 {layer1.t_leaf_c.toFixed(1)}°C
+            실내 {input.t_in.toFixed(1)}°C / {input.rh_in.toFixed(0)}% · 외기 {input.t_out.toFixed(1)}°C / {input.rh_out.toFixed(0)}%
           </text>
           <text x="444" y="328" textAnchor="end" className="font-mono text-[10px] font-semibold" fill="#1e293b">
-            외기 {input.t_out.toFixed(1)}°C / {input.rh_out.toFixed(0)}% · 고도 {input.altitude_m}m
+            모드 {layer2.mode_code} · 환기 {report.ach.toFixed(1)} ACH
           </text>
           <text x="16" y="344" className="font-mono text-[10px]" fill="#475569">
-            보일러: {layer2.boiler_on ? '온수 가온 ON' : 'OFF'} · 포그: {report.fog_active ? '등엔탈피 분무 ON' : 'OFF'}
+            난방: {layer2.boiler_on ? 'ON' : 'OFF'} · HP: {layer2.heat_pump_on ? 'ON' : 'OFF'} · 포그: {report.fog_active ? 'ON' : 'OFF'} · 팬: {report.circulation_fan_on ? 'ON' : 'OFF'}
           </text>
           <text x="444" y="344" textAnchor="end" className="font-mono text-[10px]" fill="#475569">
-            최종 천창: {layer3.roof_vent_pct.toFixed(1)}% ({report.vent_target_angle.toFixed(1)}°)
+            천창 {layer3.roof_vent_pct.toFixed(1)}% ({report.vent_target_angle.toFixed(1)}°)
           </text>
         </svg>
       </div>
@@ -421,6 +447,50 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
               style={{ width: `${layer3.screen2_pct}%` }}
             />
           </div>
+        </div>
+      </div>
+
+      {/* 설비 가동 상태 요약 4종 */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200 text-xs">
+        <div
+          className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
+            layer2.heat_pump_on
+              ? 'bg-blue-50 border-blue-200 text-blue-900'
+              : 'bg-slate-50 border-slate-200 text-slate-500'
+          }`}
+        >
+          <span className="font-medium">히트펌프</span>
+          <span className="font-mono font-bold">{layer2.heat_pump_on ? 'ON' : 'OFF'}</span>
+        </div>
+        <div
+          className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
+            layer2.boiler_on
+              ? 'bg-amber-50 border-amber-200 text-amber-900'
+              : 'bg-slate-50 border-slate-200 text-slate-500'
+          }`}
+        >
+          <span className="font-medium">온수 난방</span>
+          <span className="font-mono font-bold">{layer2.boiler_on ? 'ON' : 'OFF'}</span>
+        </div>
+        <div
+          className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
+            report.fog_active
+              ? 'bg-cyan-50 border-cyan-200 text-cyan-900'
+              : 'bg-slate-50 border-slate-200 text-slate-500'
+          }`}
+        >
+          <span className="font-medium">고압 포그</span>
+          <span className="font-mono font-bold">{report.fog_active ? 'ON' : 'OFF'}</span>
+        </div>
+        <div
+          className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
+            report.circulation_fan_on
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-slate-50 border-slate-200 text-slate-500'
+          }`}
+        >
+          <span className="font-medium">순환 팬</span>
+          <span className="font-mono font-bold">{report.circulation_fan_on ? 'ON' : 'OFF'}</span>
         </div>
       </div>
     </section>

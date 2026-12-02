@@ -169,10 +169,10 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
       <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200">
         <div>
           <div className="text-[11px] font-medium text-slate-500">
-            패널 2 · 습공기 물성 및 엔탈피 진단
+            패널 2 · 엔탈피·습공기·결로 물리 진단
           </div>
           <h2 className="text-sm font-bold text-slate-900 mt-0.5">
-            습공기선도 (Psychrometric Chart)
+            습공기선도 및 결로·엔탈피 진단
           </h2>
         </div>
         <div className="text-right font-mono text-xs text-slate-600 tabular-nums">
@@ -554,22 +554,49 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
         const isCondRisk = layer1.condensation_risk || layer1.dew_margin_c < 1.5;
         const dewStatus = isCondRisk
           ? {
-              label: '결로 위험',
-              cardClass: 'bg-rose-50/85 border-rose-300',
+              label: '결로 위험 (<1.5°C)',
+              cardClass: 'bg-rose-50/90 border-rose-300',
               badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
               valueClass: 'text-rose-700',
+              driverClass: 'bg-rose-100/70 border-rose-200 text-rose-900',
             }
           : {
-              label: '결로 안정',
-              cardClass: 'bg-emerald-50/50 border-emerald-200',
+              label: '결로 안정 (≥1.5°C)',
+              cardClass: 'bg-emerald-50/55 border-emerald-200',
               badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
               valueClass: 'text-emerald-700',
+              driverClass: 'bg-white/80 border-emerald-200 text-slate-700',
             };
+
+        const leafDropC = input.t_in - layer1.t_leaf_c;
+        const condDrivers: string[] = [];
+        if (input.rh_in >= 85) {
+          condDrivers.push(`실내 고습(RH ${input.rh_in.toFixed(0)}%)`);
+        } else if (input.rh_in >= 78 && isCondRisk) {
+          condDrivers.push(`높은 상대습도(RH ${input.rh_in.toFixed(0)}%)`);
+        }
+        if (input.is_night && leafDropC >= 0.8) {
+          condDrivers.push(`야간 복사냉각·엽온 저하(-${leafDropC.toFixed(1)}°C)`);
+        } else if (leafDropC >= 1.2) {
+          condDrivers.push(`엽온 저하(실내 대비 -${leafDropC.toFixed(1)}°C)`);
+        }
+        if (input.t_in <= 16.5 && input.rh_in >= 75) {
+          condDrivers.push(`저온 다습(${input.t_in.toFixed(1)}°C)`);
+        }
+        if (isCondRisk && condDrivers.length === 0) {
+          condDrivers.push(`이슬점 근접(엽온 ${layer1.t_leaf_c.toFixed(1)}°C ≈ t_dew ${layer1.t_dew_in_c.toFixed(1)}°C)`);
+        }
+
+        const condDriverSummary = isCondRisk
+          ? `유발 요인: ${condDrivers.join(' + ')}`
+          : condDrivers.length > 0
+            ? `잠재 요인: ${condDrivers.join(' · ')} (안전 여유 확보)`
+            : `결로 요인 없음 · 엽온(${layer1.t_leaf_c.toFixed(1)}°C)이 이슬점 대비 +${layer1.dew_margin_c.toFixed(2)}°C`;
 
         return (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-200 pt-3.5">
             {/* 카드 1: 실내 VPD / 목표 */}
-            <div className={`border rounded-md p-3 space-y-1.5 ${vpdStatus.cardClass}`}>
+            <div className={`border rounded-md p-3 flex flex-col justify-between gap-2 ${vpdStatus.cardClass}`}>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-slate-800">실내 VPD / 목표</span>
                 <span
@@ -578,8 +605,8 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
                   {vpdStatus.label}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2 pt-0.5">
-                <span className={`font-mono text-xl font-extrabold tabular-nums ${vpdStatus.valueClass}`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className={`font-mono text-2xl font-extrabold tabular-nums ${vpdStatus.valueClass}`}>
                   {layer1.vpd_in_kpa.toFixed(2)}
                   <span className="text-xs font-semibold text-slate-600 ml-1">kPa</span>
                 </span>
@@ -587,32 +614,43 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
                   / 목표 {input.vpd_target.toFixed(2)}
                 </span>
               </div>
-              <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+              <div className="font-mono text-[11px] text-slate-600 tabular-nums border-t border-slate-200/70 pt-1.5">
                 목표 편차 {vpdDiff >= 0 ? '+' : ''}
-                {vpdDiff.toFixed(2)} kPa
+                {vpdDiff.toFixed(2)} kPa (포차 기준)
               </div>
             </div>
 
-            {/* 카드 2: 이슬점 / 결로여유 */}
-            <div className={`border rounded-md p-3 space-y-1.5 ${dewStatus.cardClass}`}>
+            {/* 카드 2: 이슬점 / 결로 여유 (ΔT_dew = t_leaf - t_dew) */}
+            <div className={`border rounded-md p-3 flex flex-col justify-between gap-2 ${dewStatus.cardClass}`}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800">이슬점 / 결로여유</span>
+                <span className="text-xs font-bold text-slate-800">이슬점 · 결로 여유</span>
                 <span
                   className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${dewStatus.badgeClass}`}
                 >
                   {dewStatus.label}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2 pt-0.5">
-                <span className={`font-mono text-xl font-extrabold tabular-nums ${dewStatus.valueClass}`}>
-                  Δ{layer1.dew_margin_c.toFixed(2)}°C
-                </span>
-                <span className="font-mono text-sm font-bold text-slate-700 tabular-nums">
-                  이슬점 {layer1.t_dew_in_c.toFixed(1)}°C
-                </span>
+              <div className="grid grid-cols-2 gap-2 items-end">
+                <div>
+                  <div className="text-[10px] font-semibold text-slate-500">결로 여유 (ΔT_dew)</div>
+                  <div className={`font-mono text-2xl font-extrabold tabular-nums leading-tight ${dewStatus.valueClass}`}>
+                    {layer1.dew_margin_c.toFixed(2)}°C
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] font-semibold text-slate-500">이슬점 (t_dew)</div>
+                  <div className="font-mono text-xl font-extrabold text-slate-900 tabular-nums leading-tight">
+                    {layer1.t_dew_in_c.toFixed(1)}°C
+                  </div>
+                </div>
               </div>
-              <div className="font-mono text-[11px] text-slate-600 tabular-nums">
-                t_leaf - t_dew (기준 ≥ 1.50°C)
+              <div className="space-y-1 border-t border-slate-200/70 pt-1.5">
+                <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                  t_leaf({layer1.t_leaf_c.toFixed(1)}°C) - t_dew({layer1.t_dew_in_c.toFixed(1)}°C) · 기준 ≥ 1.50°C
+                </div>
+                <div className={`text-[11px] font-medium px-2 py-1 rounded border ${dewStatus.driverClass}`}>
+                  {condDriverSummary}
+                </div>
               </div>
             </div>
           </div>
