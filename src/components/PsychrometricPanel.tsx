@@ -20,11 +20,11 @@ interface PsychrometricPanelProps {
 }
 
 const CHART_W = 440;
-const CHART_H = 310;
-const PAD_L = 44;
-const PAD_R = 16;
-const PAD_T = 18;
-const PAD_B = 34;
+const CHART_H = 245;
+const PAD_L = 42;
+const PAD_R = 14;
+const PAD_T = 14;
+const PAD_B = 28;
 
 const T_MIN = 0;
 const T_MAX = 45;
@@ -60,6 +60,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
 }) => {
   const { layer1 } = result;
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [showPviDetails, setShowPviDetails] = useState(false);
   const [pviManualMode, setPviManualMode] = useState(false);
   const [manualT24, setManualT24] = useState(21.5);
   const [manualTNight, setManualTNight] = useState(18.0);
@@ -179,11 +180,11 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
   return (
     <section
       id="panel-psychrometric"
-      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-4"
+      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-3.5 flex flex-col gap-2.5"
       aria-label="습공기선도 및 현열·잠열 게이지 패널"
     >
       {/* 헤더 */}
-      <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-200">
+      <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
         <div>
           <div className="text-[11px] font-medium text-slate-500">
             패널 2 · 엔탈피·습공기·결로 물리 진단
@@ -199,7 +200,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
       </div>
 
       {/* 습공기선도 SVG */}
-      <div className="bg-slate-50 border border-slate-200 rounded-md p-2">
+      <div className="bg-slate-50 border border-slate-200 rounded-md p-1.5">
         <div className="relative">
           <svg
             viewBox={`0 0 ${CHART_W} ${CHART_H}`}
@@ -432,19 +433,19 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
         </div>
 
         {/* 선도 하단 범례 및 호버 좌표 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1.5 text-[11px] text-slate-600">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-[11px] text-slate-600">
+          <div className="flex items-center gap-2.5">
             <span className="inline-flex items-center gap-1 font-medium">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block" /> 실내(IN)
+              <span className="w-2 h-2 rounded-full bg-amber-600 inline-block" /> 실내(IN)
             </span>
             <span className="inline-flex items-center gap-1 font-medium">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" /> 외기(OUT)
+              <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block" /> 외기(OUT)
             </span>
             <span className="inline-flex items-center gap-1 font-medium">
-              <span className="w-2.5 h-2.5 bg-blue-600 inline-block" /> 목표(TGT)
+              <span className="w-2 h-2 bg-blue-600 inline-block" /> 목표(TGT)
             </span>
           </div>
-          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
             {hoverInfo
               ? `${hoverInfo.t.toFixed(1)}°C · x=${hoverInfo.xG.toFixed(2)}g/kgDA · h=${hoverInfo.h.toFixed(1)}kJ/kg`
               : `이슬점 t_dew ${layer1.t_dew_in_c.toFixed(1)}°C`}
@@ -453,61 +454,61 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
       </div>
 
       {/* 3대 엔탈피 비교 카드 */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="bg-slate-50 border border-slate-200 rounded-md p-2.5">
-          <div className="text-[11px] text-slate-500">실내 h_in</div>
-          <div className="font-mono text-lg font-bold text-amber-700 tabular-nums mt-0.5">
+      <div className="grid grid-cols-3 gap-1.5">
+        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
+          <div className="text-[10.5px] text-slate-500">실내 h_in</div>
+          <div className="font-mono text-base font-bold text-amber-700 tabular-nums leading-tight">
             {layer1.h_in.toFixed(2)}
-            <span className="text-[10px] font-normal text-slate-500 ml-1">kJ/kg</span>
+            <span className="text-[10px] font-normal text-slate-500 ml-0.5">kJ/kg</span>
           </div>
-          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
             x={(layer1.x_in * 1000).toFixed(2)} g/kg
           </div>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-md p-2.5">
-          <div className="text-[11px] text-slate-500">외기 h_out</div>
-          <div className="font-mono text-lg font-bold text-emerald-700 tabular-nums mt-0.5">
+        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
+          <div className="text-[10.5px] text-slate-500">외기 h_out</div>
+          <div className="font-mono text-base font-bold text-emerald-700 tabular-nums leading-tight">
             {layer1.h_out.toFixed(2)}
-            <span className="text-[10px] font-normal text-slate-500 ml-1">kJ/kg</span>
+            <span className="text-[10px] font-normal text-slate-500 ml-0.5">kJ/kg</span>
           </div>
-          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
             x={(layer1.x_out * 1000).toFixed(2)} g/kg
           </div>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-md p-2.5">
-          <div className="text-[11px] text-slate-500">목표 h_target</div>
-          <div className="font-mono text-lg font-bold text-blue-700 tabular-nums mt-0.5">
+        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
+          <div className="text-[10.5px] text-slate-500">목표 h_target</div>
+          <div className="font-mono text-base font-bold text-blue-700 tabular-nums leading-tight">
             {layer1.h_target.toFixed(2)}
-            <span className="text-[10px] font-normal text-slate-500 ml-1">kJ/kg</span>
+            <span className="text-[10px] font-normal text-slate-500 ml-0.5">kJ/kg</span>
           </div>
-          <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
             RH목표 {layer1.rh_target.toFixed(1)}%
           </div>
         </div>
       </div>
 
       {/* 현열(ΔQ_s) / 잠열(ΔQ_l) 부하 분리 게이지 */}
-      <div className="border border-slate-200 rounded-md p-3 space-y-2.5">
+      <div className="border border-slate-200 rounded-md px-2.5 py-2 space-y-1.5">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-800">
+          <span className="text-[11.5px] font-semibold text-slate-800">
             총 엔탈피 차 Δh 및 현열·잠열 부하 비중
           </span>
-          <span className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+          <span className="font-mono text-[11.5px] font-bold text-slate-900 tabular-nums">
             Δh = {layer1.delta_h >= 0 ? '+' : ''}{layer1.delta_h.toFixed(2)} kJ/kg
           </span>
         </div>
 
-        <div className="text-[11px] text-slate-500 flex items-center justify-between">
+        <div className="text-[10.5px] text-slate-500 flex items-center justify-between">
           <span>방향: {deltaDir}</span>
           <span className="font-mono tabular-nums">
-            (보고서 h_in - h_target = {layer1.enthalpy_diff_report >= 0 ? '+' : ''}{layer1.enthalpy_diff_report.toFixed(2)})
+            h_in - h_tgt = {layer1.enthalpy_diff_report >= 0 ? '+' : ''}{layer1.enthalpy_diff_report.toFixed(2)}
           </span>
         </div>
 
         {/* 비중 스택 바 */}
-        <div className="w-full h-4 bg-slate-100 rounded overflow-hidden flex border border-slate-200">
+        <div className="w-full h-2.5 bg-slate-100 rounded overflow-hidden flex border border-slate-200">
           <div
             style={{ width: `${layer1.sensible_share_pct}%` }}
             className="bg-amber-500 h-full transition-all duration-200"
@@ -520,10 +521,10 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3 text-xs pt-0.5">
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
           <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-slate-700">
-              <span className="w-2.5 h-2.5 bg-amber-500 rounded-xs inline-block" />
+            <span className="inline-flex items-center gap-1 text-slate-700">
+              <span className="w-2 h-2 bg-amber-500 rounded-xs inline-block" />
               현열 ΔQ_s
             </span>
             <span className="font-mono font-semibold text-slate-900 tabular-nums">
@@ -531,8 +532,8 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-slate-700">
-              <span className="w-2.5 h-2.5 bg-cyan-600 rounded-xs inline-block" />
+            <span className="inline-flex items-center gap-1 text-slate-700">
+              <span className="w-2 h-2 bg-cyan-600 rounded-xs inline-block" />
               잠열 ΔQ_l
             </span>
             <span className="font-mono font-semibold text-slate-900 tabular-nums">
@@ -590,91 +591,85 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
         if (input.rh_in >= 85) {
           condDrivers.push(`실내 고습(RH ${input.rh_in.toFixed(0)}%)`);
         } else if (input.rh_in >= 78 && isCondRisk) {
-          condDrivers.push(`높은 상대습도(RH ${input.rh_in.toFixed(0)}%)`);
+          condDrivers.push(`고습(RH ${input.rh_in.toFixed(0)}%)`);
         }
         if (input.is_night && leafDropC >= 0.8) {
-          condDrivers.push(`야간 복사냉각·엽온 저하(-${leafDropC.toFixed(1)}°C)`);
+          condDrivers.push(`야간 엽온저하(-${leafDropC.toFixed(1)}°C)`);
         } else if (leafDropC >= 1.2) {
-          condDrivers.push(`엽온 저하(실내 대비 -${leafDropC.toFixed(1)}°C)`);
+          condDrivers.push(`엽온저하(-${leafDropC.toFixed(1)}°C)`);
         }
         if (input.t_in <= 16.5 && input.rh_in >= 75) {
-          condDrivers.push(`저온 다습(${input.t_in.toFixed(1)}°C)`);
+          condDrivers.push(`저온다습(${input.t_in.toFixed(1)}°C)`);
         }
         if (isCondRisk && condDrivers.length === 0) {
-          condDrivers.push(`이슬점 근접(엽온 ${layer1.t_leaf_c.toFixed(1)}°C ≈ t_dew ${layer1.t_dew_in_c.toFixed(1)}°C)`);
+          condDrivers.push(`이슬점 근접(엽온 ${layer1.t_leaf_c.toFixed(1)}°C)`);
         }
 
         const condDriverSummary = isCondRisk
-          ? `유발 요인: ${condDrivers.join(' + ')}`
+          ? `요인: ${condDrivers.join(' + ')}`
           : condDrivers.length > 0
-            ? `잠재 요인: ${condDrivers.join(' · ')} (안전 여유 확보)`
-            : `결로 요인 없음 · 엽온(${layer1.t_leaf_c.toFixed(1)}°C)이 이슬점 대비 +${layer1.dew_margin_c.toFixed(2)}°C`;
+            ? `잠재: ${condDrivers.join(' · ')}`
+            : `요인 없음 · 엽온 +${layer1.dew_margin_c.toFixed(2)}°C`;
 
         return (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-slate-200 pt-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border-t border-slate-200 pt-2.5">
             {/* 카드 1: 실내 VPD / 목표 */}
-            <div className={`border rounded-md p-3 flex flex-col justify-between gap-2 ${vpdStatus.cardClass}`}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800">실내 VPD / 목표</span>
+            <div className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 ${vpdStatus.cardClass}`}>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11.5px] font-bold text-slate-800">실내 VPD / 목표</span>
                 <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${vpdStatus.badgeClass}`}
+                  className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${vpdStatus.badgeClass}`}
                 >
                   {vpdStatus.label}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className={`font-mono text-2xl font-extrabold tabular-nums ${vpdStatus.valueClass}`}>
+              <div className="flex items-baseline justify-between gap-1.5">
+                <span className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${vpdStatus.valueClass}`}>
                   {layer1.vpd_in_kpa.toFixed(2)}
-                  <span className="text-xs font-semibold text-slate-600 ml-1">kPa</span>
+                  <span className="text-[11px] font-semibold text-slate-600 ml-0.5">kPa</span>
                 </span>
-                <span className="font-mono text-sm font-bold text-slate-700 tabular-nums">
+                <span className="font-mono text-xs font-bold text-slate-700 tabular-nums">
                   / 목표 {input.vpd_target.toFixed(2)}
                 </span>
               </div>
-              <div className="font-mono text-[11px] text-slate-600 tabular-nums border-t border-slate-200/70 pt-1.5">
-                목표 편차 {vpdDiff >= 0 ? '+' : ''}
-                {vpdDiff.toFixed(2)} kPa (포차 기준)
+              <div className="font-mono text-[10.5px] text-slate-600 tabular-nums border-t border-slate-200/70 pt-1">
+                목표 편차 {vpdDiff >= 0 ? '+' : ''}{vpdDiff.toFixed(2)} kPa
               </div>
             </div>
 
             {/* 카드 2: 이슬점 / 결로 여유 (ΔT_dew = t_leaf - t_dew) */}
-            <div className={`border rounded-md p-3 flex flex-col justify-between gap-2 ${dewStatus.cardClass}`}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800">이슬점 · 결로 여유</span>
+            <div className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 ${dewStatus.cardClass}`}>
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11.5px] font-bold text-slate-800">이슬점 · 결로 여유</span>
                 <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap ${dewStatus.badgeClass}`}
+                  className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${dewStatus.badgeClass}`}
                 >
                   {dewStatus.label}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2 items-end">
-                <div>
-                  <div className="text-[10px] font-semibold text-slate-500">결로 여유 (ΔT_dew)</div>
-                  <div className={`font-mono text-2xl font-extrabold tabular-nums leading-tight ${dewStatus.valueClass}`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-1">
+                  <span className="text-[10px] font-semibold text-slate-500">ΔT_dew</span>
+                  <span className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${dewStatus.valueClass}`}>
                     {layer1.dew_margin_c.toFixed(2)}°C
-                  </div>
+                  </span>
                 </div>
-                <div className="text-right">
-                  <div className="text-[10px] font-semibold text-slate-500">이슬점 (t_dew)</div>
-                  <div className="font-mono text-xl font-extrabold text-slate-900 tabular-nums leading-tight">
+                <div className="flex items-baseline gap-1 text-right">
+                  <span className="text-[10px] font-semibold text-slate-500">t_dew</span>
+                  <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums leading-tight">
                     {layer1.t_dew_in_c.toFixed(1)}°C
-                  </div>
+                  </span>
                 </div>
               </div>
-              <div className="space-y-1 border-t border-slate-200/70 pt-1.5">
-                <div className="font-mono text-[11px] text-slate-600 tabular-nums">
-                  t_leaf({layer1.t_leaf_c.toFixed(1)}°C) - t_dew({layer1.t_dew_in_c.toFixed(1)}°C) · 기준 ≥ 1.50°C
-                </div>
-                <div className={`text-[11px] font-medium px-2 py-1 rounded border ${dewStatus.driverClass}`}>
-                  {condDriverSummary}
-                </div>
+              <div className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded border truncate ${dewStatus.driverClass}`} title={`${condDriverSummary} (t_leaf ${layer1.t_leaf_c.toFixed(1)}°C)`}>
+                {condDriverSummary} · 엽온 {layer1.t_leaf_c.toFixed(1)}°C
               </div>
             </div>
           </div>
         );
       })()}
 
-      {/* 수정벌 활동률 (PAI) & 화분 활력 지수 (PVI) 소카드 (보고서 4.3.1절) */}
+      {/* 수정벌 활동률 (PAI) & 화분 활력 지수 (PVI) 컴팩트 소카드 */}
       {(() => {
         const pai = calcPollinationActivityIndex(
           input.t_in,
@@ -724,24 +719,21 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
         const factors = [
           {
             key: 'temp',
-            label: '온도 충족률 (30%)',
+            label: '온도(30%)',
             score: pai.tempScore,
             sharePct: pai.tempPenaltySharePct,
-            loss: pai.tempWeightedLoss,
           },
           {
             key: 'rh',
-            label: '습도 충족률 (30%)',
+            label: '습도(30%)',
             score: pai.rhScore,
             sharePct: pai.rhPenaltySharePct,
-            loss: pai.rhWeightedLoss,
           },
           {
             key: 'vpd',
-            label: 'VPD 충족률 (40%)',
+            label: 'VPD(40%)',
             score: pai.vpdScore,
             sharePct: pai.vpdPenaltySharePct,
-            loss: pai.vpdWeightedLoss,
           },
         ];
 
@@ -755,111 +747,84 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
         };
 
         return (
-          <div className={`border rounded-md p-3 space-y-2.5 ${paiStyle.cardClass}`}>
-            {/* 헤더 및 등급 배지 */}
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-900">수정벌 활동률 (PAI)</span>
-                  <span className="text-[10px] font-medium text-slate-500">
-                    당일 뒤영벌 활동 지수
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
-                  직접 측정값이 아닌 온습도·VPD 기반 운영용 평가 지수
-                </div>
+          <div className={`border rounded-md px-2.5 py-2 space-y-1.5 ${paiStyle.cardClass}`}>
+            {/* 1행: 헤더 + 운영 지수 안내 + 등급 배지 */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-baseline gap-1.5 min-w-0">
+                <span className="text-[11.5px] font-bold text-slate-900 whitespace-nowrap">
+                  수정벌 활동률 (PAI)
+                </span>
+                <span className="text-[10px] text-slate-500 truncate">
+                  온습도·VPD 운영 지수
+                </span>
               </div>
               <span
-                className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${paiStyle.badgeClass}`}
+                className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${paiStyle.badgeClass}`}
               >
                 {pai.statusLabel} ({pai.level === 'optimal' ? '≥90%' : pai.level === 'moderate' ? '70~89%' : '<70%'})
               </span>
             </div>
 
-            {/* 종합 PAI 점수 및 등급별 해석 */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white/75 border border-slate-200/80 rounded px-2.5 py-2">
-              <div className="flex items-center gap-3">
-                <div className={`font-mono text-2xl font-extrabold tabular-nums leading-none ${paiStyle.valueClass}`}>
+            {/* 2행: PAI 점수(좌) + 온도/습도/VPD 충족률 가로 분해(우) */}
+            <div className="flex items-center gap-2">
+              <div className="bg-white/85 border border-slate-200/90 rounded px-2 py-1 shrink-0 min-w-[82px]">
+                <div className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${paiStyle.valueClass}`}>
                   {pai.score.toFixed(1)}%
                 </div>
-                <div className="w-20 h-2 bg-slate-100 border border-slate-200 rounded overflow-hidden">
+                <div className="w-full h-1 bg-slate-100 rounded overflow-hidden mt-0.5">
                   <div
                     className={`h-full transition-all duration-200 ${paiStyle.barClass}`}
                     style={{ width: `${pai.score}%` }}
                   />
                 </div>
               </div>
-              <div className="text-[11px] font-semibold text-slate-700 text-right">
-                {pai.statusDescription}
-              </div>
-            </div>
 
-            {/* 부족 지표 분해 (Factor Breakdown) */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] font-semibold text-slate-600">
-                <span>부족 지표 분해 (Factor Breakdown)</span>
-                <span className="font-mono tabular-nums">
-                  {pai.score < 99.9
-                    ? `총 감점 -${(100 - pai.score).toFixed(1)}%p`
-                    : '감점 없음 (100% 충족)'}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {factors.map((f) => {
-                  const barTone =
-                    f.score >= 90
-                      ? 'bg-emerald-500'
-                      : f.score >= 70
-                        ? 'bg-amber-500'
-                        : 'bg-rose-500';
-                  return (
-                    <div
-                      key={f.key}
-                      className="bg-white/85 border border-slate-200/90 rounded px-2 py-1.5 space-y-1"
-                    >
-                      <div className="text-[10px] text-slate-500 truncate">{f.label}</div>
-                      <div className="flex items-baseline justify-between gap-1">
-                        <span className="font-mono text-xs font-extrabold text-slate-900 tabular-nums">
-                          {f.score.toFixed(0)}%
-                        </span>
-                        <span
-                          className={`font-mono text-[10px] font-semibold tabular-nums ${
-                            f.sharePct > 0 ? 'text-rose-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {f.sharePct > 0 ? `원인 ${f.sharePct}%` : '충족'}
-                        </span>
-                      </div>
-                      <div className="w-full h-1 bg-slate-100 rounded overflow-hidden">
-                        <div className={`h-full ${barTone}`} style={{ width: `${f.score}%` }} />
-                      </div>
+              <div className="grid grid-cols-3 gap-1 flex-1 min-w-0">
+                {factors.map((f) => (
+                  <div
+                    key={f.key}
+                    className="bg-white/85 border border-slate-200/90 rounded px-1.5 py-1 flex flex-col justify-between"
+                  >
+                    <div className="text-[9.5px] text-slate-500 truncate">{f.label}</div>
+                    <div className="flex items-baseline justify-between gap-0.5">
+                      <span className="font-mono text-[11.5px] font-extrabold text-slate-900 tabular-nums">
+                        {f.score.toFixed(0)}%
+                      </span>
+                      <span
+                        className={`font-mono text-[9.5px] font-semibold tabular-nums ${
+                          f.sharePct > 0 ? 'text-rose-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {f.sharePct > 0 ? `-${f.sharePct}%` : '충족'}
+                      </span>
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             </div>
 
-            {/* 주요 제한 요인 한 줄 요약 */}
-            <div className={`text-[11px] font-medium px-2 py-1 rounded border ${paiStyle.summaryClass}`}>
-              주요 제한 요인: {pai.summary}
+            {/* 3행: 상태 해석 + 주요 제한 요인 한 줄 요약 */}
+            <div
+              className={`text-[10.5px] font-medium px-2 py-1 rounded border truncate ${paiStyle.summaryClass}`}
+              title={`${pai.statusDescription} · ${pai.summary}`}
+            >
+              {pai.statusDescription} · {pai.summary}
             </div>
 
-            {/* 보조 연계: PVI (개화 화방 화분 활력 지수) */}
-            <div className="border-t border-slate-200/80 pt-2 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[11px] font-bold text-slate-800 whitespace-nowrap">
-                    화분 활력 지수 (PVI)
-                  </span>
+            {/* 4행: 화분 활력 지수 (PVI) 한 줄 요약 + 접이식 상세/입력 토글 */}
+            <div className="border-t border-slate-200/80 pt-1.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-slate-800 whitespace-nowrap">화분 활력(PVI)</span>
                   <span
-                    className={`font-mono text-xs font-extrabold tabular-nums ${
+                    className={`font-mono font-extrabold tabular-nums ${
                       pvi.isLowViability ? 'text-rose-700' : 'text-emerald-700'
                     }`}
                   >
                     {pvi.score.toFixed(1)}%
                   </span>
                   <span
-                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                    className={`text-[9.5px] font-bold px-1.5 py-0 rounded border whitespace-nowrap ${
                       pvi.isLowViability
                         ? 'bg-rose-100 text-rose-800 border-rose-300'
                         : 'bg-emerald-100 text-emerald-800 border-emerald-200'
@@ -867,81 +832,105 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
                   >
                     {pvi.statusLabel}
                   </span>
+                  <span className="font-mono text-[10px] text-slate-500 truncate hidden sm:inline">
+                    T24 {activePviInput.t24AvgC.toFixed(1)}° · 야 {activePviInput.tNightMinC.toFixed(1)}°
+                  </span>
                 </div>
                 <button
                   type="button"
-                  onClick={handleTogglePviMode}
-                  className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded px-1.5 py-0.5 whitespace-nowrap cursor-pointer"
+                  onClick={() => setShowPviDetails((v) => !v)}
+                  className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded px-1.5 py-0.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {pviManualMode ? '9P 자동 연동' : '10일 이력 입력'}
+                  {showPviDetails ? 'PVI 접기' : 'PVI 상세'}
                 </button>
               </div>
 
-              {pviManualMode ? (
-                <div className="grid grid-cols-3 gap-1.5 bg-white/85 border border-slate-200 rounded p-1.5 text-[10px]">
-                  <label className="flex flex-col gap-0.5">
-                    <span className="text-slate-500">10일 T24 (°C)</span>
-                    <input
-                      type="number"
-                      step={0.5}
-                      min={10}
-                      max={35}
-                      value={manualT24}
-                      onChange={(e) => setManualT24(Number(e.target.value) || 0)}
-                      className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-0.5">
-                    <span className="text-slate-500">야간최저 (°C)</span>
-                    <input
-                      type="number"
-                      step={0.5}
-                      min={8}
-                      max={30}
-                      value={manualTNight}
-                      onChange={(e) => setManualTNight(Number(e.target.value) || 0)}
-                      className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-0.5">
-                    <span className="text-slate-500">&gt;32°C 노출 (h)</span>
-                    <input
-                      type="number"
-                      step={0.5}
-                      min={0}
-                      max={10}
-                      value={manualPeakH}
-                      onChange={(e) => setManualPeakH(Number(e.target.value) || 0)}
-                      className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
-                    />
-                  </label>
-                </div>
-              ) : (
-                <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px] text-slate-600 tabular-nums">
-                  <div className="bg-white/70 border border-slate-200/80 rounded px-1.5 py-1 flex items-center justify-between">
-                    <span>T24</span>
-                    <span className="font-bold text-slate-900">{activePviInput.t24AvgC.toFixed(1)}°C</span>
-                  </div>
-                  <div className="bg-white/70 border border-slate-200/80 rounded px-1.5 py-1 flex items-center justify-between">
-                    <span>야간최저</span>
-                    <span className="font-bold text-slate-900">{activePviInput.tNightMinC.toFixed(1)}°C</span>
-                  </div>
-                  <div className="bg-white/70 border border-slate-200/80 rounded px-1.5 py-1 flex items-center justify-between">
-                    <span>&gt;32°C</span>
-                    <span className="font-bold text-slate-900">{activePviInput.peakOver32Hours.toFixed(1)}h</span>
-                  </div>
+              {pvi.isLowViability && !showPviDetails && (
+                <div className="text-[10px] font-medium px-2 py-0.5 rounded border bg-rose-50 border-rose-200 text-rose-900 truncate" title={pvi.guidance}>
+                  {pvi.guidance}
                 </div>
               )}
 
-              <div
-                className={`text-[10.5px] font-medium px-2 py-1 rounded border ${
-                  pvi.isLowViability
-                    ? 'bg-rose-50 border-rose-200 text-rose-900'
-                    : 'bg-white/75 border-slate-200 text-slate-600'
-                }`}
-              >
-                {pvi.guidance}
-              </div>
+              {showPviDetails && (
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
+                    <span>최근 10일 기준 T24(≤22°C)·야간최저(≤20°C)·고온(&gt;32°C) 반영</span>
+                    <button
+                      type="button"
+                      onClick={handleTogglePviMode}
+                      className="text-[10px] font-semibold text-slate-700 bg-white border border-slate-300 rounded px-1.5 py-0.5 whitespace-nowrap cursor-pointer"
+                    >
+                      {pviManualMode ? '9P 자동 연동' : '10일 이력 입력'}
+                    </button>
+                  </div>
+
+                  {pviManualMode ? (
+                    <div className="grid grid-cols-3 gap-1.5 bg-white/85 border border-slate-200 rounded p-1.5 text-[10px]">
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-slate-500">10일 T24 (°C)</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          min={10}
+                          max={35}
+                          value={manualT24}
+                          onChange={(e) => setManualT24(Number(e.target.value) || 0)}
+                          className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-slate-500">야간최저 (°C)</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          min={8}
+                          max={30}
+                          value={manualTNight}
+                          onChange={(e) => setManualTNight(Number(e.target.value) || 0)}
+                          className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span className="text-slate-500">&gt;32°C 노출 (h)</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          min={0}
+                          max={10}
+                          value={manualPeakH}
+                          onChange={(e) => setManualPeakH(Number(e.target.value) || 0)}
+                          className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px] text-slate-600 tabular-nums">
+                      <div className="bg-white/75 border border-slate-200/80 rounded px-1.5 py-0.5 flex items-center justify-between">
+                        <span>T24</span>
+                        <span className="font-bold text-slate-900">{activePviInput.t24AvgC.toFixed(1)}°C</span>
+                      </div>
+                      <div className="bg-white/75 border border-slate-200/80 rounded px-1.5 py-0.5 flex items-center justify-between">
+                        <span>야간최저</span>
+                        <span className="font-bold text-slate-900">{activePviInput.tNightMinC.toFixed(1)}°C</span>
+                      </div>
+                      <div className="bg-white/75 border border-slate-200/80 rounded px-1.5 py-0.5 flex items-center justify-between">
+                        <span>&gt;32°C</span>
+                        <span className="font-bold text-slate-900">{activePviInput.peakOver32Hours.toFixed(1)}h</span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    className={`text-[10px] font-medium px-2 py-1 rounded border ${
+                      pvi.isLowViability
+                        ? 'bg-rose-50 border-rose-200 text-rose-900'
+                        : 'bg-white/75 border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {pvi.guidance}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         );
