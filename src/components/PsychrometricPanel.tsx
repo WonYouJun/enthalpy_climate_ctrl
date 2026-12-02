@@ -180,11 +180,11 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
   return (
     <section
       id="panel-psychrometric"
-      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-3.5 flex flex-col gap-2.5"
+      className="@container scroll-mt-16 bg-white border border-slate-200 rounded-lg p-3.5 flex flex-col gap-2.5 min-w-0 overflow-hidden"
       aria-label="습공기선도 및 현열·잠열 게이지 패널"
     >
       {/* 헤더 */}
-      <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-200">
+      <div className="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-200 min-w-0">
         <div>
           <div className="text-[11px] font-medium text-slate-500">
             패널 2 · 엔탈피·습공기·결로 물리 진단
@@ -454,48 +454,48 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
       </div>
 
       {/* 3대 엔탈피 비교 카드 */}
-      <div className="grid grid-cols-3 gap-1.5">
-        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
-          <div className="text-[10.5px] text-slate-500">실내 h_in</div>
+      <div className="grid grid-cols-1 @[300px]:grid-cols-3 gap-1.5">
+        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 min-w-0">
+          <div className="text-[10.5px] text-slate-500 whitespace-nowrap">실내 h_in</div>
           <div className="font-mono text-base font-bold text-amber-700 tabular-nums leading-tight">
             {layer1.h_in.toFixed(2)}
             <span className="text-[10px] font-normal text-slate-500 ml-0.5">kJ/kg</span>
           </div>
-          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums truncate">
             x={(layer1.x_in * 1000).toFixed(2)} g/kg
           </div>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
-          <div className="text-[10.5px] text-slate-500">외기 h_out</div>
+        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 min-w-0">
+          <div className="text-[10.5px] text-slate-500 whitespace-nowrap">외기 h_out</div>
           <div className="font-mono text-base font-bold text-emerald-700 tabular-nums leading-tight">
             {layer1.h_out.toFixed(2)}
             <span className="text-[10px] font-normal text-slate-500 ml-0.5">kJ/kg</span>
           </div>
-          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums truncate">
             x={(layer1.x_out * 1000).toFixed(2)} g/kg
           </div>
         </div>
 
-        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5">
-          <div className="text-[10.5px] text-slate-500">목표 h_target</div>
+        <div className="bg-slate-50 border border-slate-200 rounded-md px-2.5 py-1.5 min-w-0">
+          <div className="text-[10.5px] text-slate-500 whitespace-nowrap">목표 h_target</div>
           <div className="font-mono text-base font-bold text-blue-700 tabular-nums leading-tight">
             {layer1.h_target.toFixed(2)}
             <span className="text-[10px] font-normal text-slate-500 ml-0.5">kJ/kg</span>
           </div>
-          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+          <div className="font-mono text-[10.5px] text-slate-500 tabular-nums truncate">
             RH목표 {layer1.rh_target.toFixed(1)}%
           </div>
         </div>
       </div>
 
       {/* 현열(ΔQ_s) / 잠열(ΔQ_l) 부하 분리 게이지 */}
-      <div className="border border-slate-200 rounded-md px-2.5 py-2 space-y-1.5">
-        <div className="flex items-baseline justify-between gap-2">
+      <div className="border border-slate-200 rounded-md px-2.5 py-2 space-y-1.5 min-w-0">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
           <span className="text-[11.5px] font-semibold text-slate-800">
             총 엔탈피 차 Δh 및 현열·잠열 부하 비중
           </span>
-          <span className="font-mono text-[11.5px] font-bold text-slate-900 tabular-nums">
+          <span className="font-mono text-[11.5px] font-bold text-slate-900 tabular-nums whitespace-nowrap">
             Δh = {layer1.delta_h >= 0 ? '+' : ''}{layer1.delta_h.toFixed(2)} kJ/kg
           </span>
         </div>
@@ -612,56 +612,56 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
             : `요인 없음 · 엽온 +${layer1.dew_margin_c.toFixed(2)}°C`;
 
         return (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 border-t border-slate-200 pt-2.5">
+          <div className="grid grid-cols-1 @[420px]:grid-cols-2 gap-2 border-t border-slate-200 pt-2.5 min-w-0">
             {/* 카드 1: 실내 VPD / 목표 */}
-            <div className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 ${vpdStatus.cardClass}`}>
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11.5px] font-bold text-slate-800">실내 VPD / 목표</span>
+            <div className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 min-w-0 overflow-hidden ${vpdStatus.cardClass}`}>
+              <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+                <span className="text-[11.5px] font-bold text-slate-800 whitespace-nowrap">실내 VPD / 목표</span>
                 <span
-                  className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${vpdStatus.badgeClass}`}
+                  className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${vpdStatus.badgeClass}`}
                 >
                   {vpdStatus.label}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-1.5">
-                <span className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${vpdStatus.valueClass}`}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+                <span className={`font-mono text-xl font-extrabold tabular-nums leading-tight whitespace-nowrap ${vpdStatus.valueClass}`}>
                   {layer1.vpd_in_kpa.toFixed(2)}
                   <span className="text-[11px] font-semibold text-slate-600 ml-0.5">kPa</span>
                 </span>
-                <span className="font-mono text-xs font-bold text-slate-700 tabular-nums">
+                <span className="font-mono text-xs font-bold text-slate-700 tabular-nums whitespace-nowrap">
                   / 목표 {input.vpd_target.toFixed(2)}
                 </span>
               </div>
-              <div className="font-mono text-[10.5px] text-slate-600 tabular-nums border-t border-slate-200/70 pt-1">
+              <div className="font-mono text-[10.5px] text-slate-600 tabular-nums border-t border-slate-200/70 pt-1 break-words">
                 목표 편차 {vpdDiff >= 0 ? '+' : ''}{vpdDiff.toFixed(2)} kPa
               </div>
             </div>
 
             {/* 카드 2: 이슬점 / 결로 여유 (ΔT_dew = t_leaf - t_dew) */}
-            <div className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 ${dewStatus.cardClass}`}>
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11.5px] font-bold text-slate-800">이슬점 · 결로 여유</span>
+            <div className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 min-w-0 overflow-hidden ${dewStatus.cardClass}`}>
+              <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+                <span className="text-[11.5px] font-bold text-slate-800 whitespace-nowrap">이슬점 · 결로 여유</span>
                 <span
-                  className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${dewStatus.badgeClass}`}
+                  className={`text-[10.5px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap shrink-0 ${dewStatus.badgeClass}`}
                 >
                   {dewStatus.label}
                 </span>
               </div>
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="flex items-baseline gap-1">
-                  <span className="text-[10px] font-semibold text-slate-500">ΔT_dew</span>
-                  <span className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${dewStatus.valueClass}`}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 min-w-0">
+                <div className="flex items-baseline gap-1 min-w-0">
+                  <span className="text-[10px] font-semibold text-slate-500 whitespace-nowrap">ΔT_dew</span>
+                  <span className={`font-mono text-xl font-extrabold tabular-nums leading-tight whitespace-nowrap ${dewStatus.valueClass}`}>
                     {layer1.dew_margin_c.toFixed(2)}°C
                   </span>
                 </div>
-                <div className="flex items-baseline gap-1 text-right">
-                  <span className="text-[10px] font-semibold text-slate-500">t_dew</span>
-                  <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums leading-tight">
+                <div className="flex items-baseline gap-1 min-w-0">
+                  <span className="text-[10px] font-semibold text-slate-500 whitespace-nowrap">t_dew</span>
+                  <span className="font-mono text-base font-extrabold text-slate-900 tabular-nums leading-tight whitespace-nowrap">
                     {layer1.t_dew_in_c.toFixed(1)}°C
                   </span>
                 </div>
               </div>
-              <div className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded border truncate ${dewStatus.driverClass}`} title={`${condDriverSummary} (t_leaf ${layer1.t_leaf_c.toFixed(1)}°C)`}>
+              <div className={`text-[10.5px] font-medium px-1.5 py-0.5 rounded border break-words leading-snug ${dewStatus.driverClass}`}>
                 {condDriverSummary} · 엽온 {layer1.t_leaf_c.toFixed(1)}°C
               </div>
             </div>
@@ -747,14 +747,14 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
         };
 
         return (
-          <div className={`border rounded-md px-2.5 py-2 space-y-1.5 ${paiStyle.cardClass}`}>
+          <div className={`border rounded-md px-2.5 py-2 space-y-1.5 min-w-0 overflow-hidden ${paiStyle.cardClass}`}>
             {/* 1행: 헤더 + 운영 지수 안내 + 등급 배지 */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-baseline gap-1.5 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
                 <span className="text-[11.5px] font-bold text-slate-900 whitespace-nowrap">
                   수정벌 활동률 (PAI)
                 </span>
-                <span className="text-[10px] text-slate-500 truncate">
+                <span className="text-[10px] text-slate-500 whitespace-nowrap">
                   온습도·VPD 운영 지수
                 </span>
               </div>
@@ -766,7 +766,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
             </div>
 
             {/* 2행: PAI 점수(좌) + 온도/습도/VPD 충족률 가로 분해(우) */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col @[350px]:flex-row @[350px]:items-center gap-2 min-w-0">
               <div className="bg-white/85 border border-slate-200/90 rounded px-2 py-1 shrink-0 min-w-[82px]">
                 <div className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${paiStyle.valueClass}`}>
                   {pai.score.toFixed(1)}%
@@ -783,15 +783,15 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
                 {factors.map((f) => (
                   <div
                     key={f.key}
-                    className="bg-white/85 border border-slate-200/90 rounded px-1.5 py-1 flex flex-col justify-between"
+                    className="bg-white/85 border border-slate-200/90 rounded px-1.5 py-1 flex flex-col justify-between min-w-0"
                   >
                     <div className="text-[9.5px] text-slate-500 truncate">{f.label}</div>
-                    <div className="flex items-baseline justify-between gap-0.5">
-                      <span className="font-mono text-[11.5px] font-extrabold text-slate-900 tabular-nums">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-1 min-w-0">
+                      <span className="font-mono text-[11px] font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
                         {f.score.toFixed(0)}%
                       </span>
                       <span
-                        className={`font-mono text-[9.5px] font-semibold tabular-nums ${
+                        className={`font-mono text-[9.5px] font-semibold tabular-nums whitespace-nowrap ${
                           f.sharePct > 0 ? 'text-rose-700' : 'text-emerald-700'
                         }`}
                       >
@@ -805,19 +805,18 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
 
             {/* 3행: 상태 해석 + 주요 제한 요인 한 줄 요약 */}
             <div
-              className={`text-[10.5px] font-medium px-2 py-1 rounded border truncate ${paiStyle.summaryClass}`}
-              title={`${pai.statusDescription} · ${pai.summary}`}
+              className={`text-[10.5px] font-medium px-2 py-1 rounded border break-words leading-snug ${paiStyle.summaryClass}`}
             >
               {pai.statusDescription} · {pai.summary}
             </div>
 
             {/* 4행: 화분 활력 지수 (PVI) 한 줄 요약 + 접이식 상세/입력 토글 */}
-            <div className="border-t border-slate-200/80 pt-1.5 space-y-1.5">
-              <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
-                <div className="flex items-center gap-1.5 min-w-0">
+            <div className="border-t border-slate-200/80 pt-1.5 space-y-1.5 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10.5px] min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <span className="font-bold text-slate-800 whitespace-nowrap">화분 활력(PVI)</span>
                   <span
-                    className={`font-mono font-extrabold tabular-nums ${
+                    className={`font-mono font-extrabold tabular-nums whitespace-nowrap ${
                       pvi.isLowViability ? 'text-rose-700' : 'text-emerald-700'
                     }`}
                   >
@@ -832,7 +831,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
                   >
                     {pvi.statusLabel}
                   </span>
-                  <span className="font-mono text-[10px] text-slate-500 truncate hidden sm:inline">
+                  <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap hidden @[360px]:inline">
                     T24 {activePviInput.t24AvgC.toFixed(1)}° · 야 {activePviInput.tNightMinC.toFixed(1)}°
                   </span>
                 </div>
@@ -846,7 +845,7 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
               </div>
 
               {pvi.isLowViability && !showPviDetails && (
-                <div className="text-[10px] font-medium px-2 py-0.5 rounded border bg-rose-50 border-rose-200 text-rose-900 truncate" title={pvi.guidance}>
+                <div className="text-[10px] font-medium px-2 py-0.5 rounded border bg-rose-50 border-rose-200 text-rose-900 break-words leading-snug">
                   {pvi.guidance}
                 </div>
               )}
