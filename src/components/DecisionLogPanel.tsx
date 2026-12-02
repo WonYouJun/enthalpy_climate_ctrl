@@ -115,7 +115,7 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
   return (
     <section
       id="panel-decision"
-      className="scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-3.5"
+      className="@container scroll-mt-16 bg-white border border-slate-200 rounded-lg p-4 flex flex-col gap-3.5 min-w-0 overflow-hidden"
       aria-label="Layer 1-2-3 판정 로그 및 설비 상태 패널"
     >
       {/* 헤더 */}
@@ -320,25 +320,31 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
         </div>
 
         {/* 스크린 1 & 2 */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-          <div className="bg-slate-50 border border-slate-200 rounded p-2">
-            <div className="flex items-baseline justify-between">
-              <span className="font-semibold text-slate-700">스크린 1 (알루미늄 50%)</span>
-              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                {layer3.screen1_pct.toFixed(1)}%
+        <div className="grid grid-cols-1 @[400px]:grid-cols-2 gap-2 text-xs min-w-0">
+          <div className="bg-slate-50 border border-slate-200 rounded p-2 min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+              <span className="font-semibold text-slate-700 whitespace-nowrap">
+                스크린1(알루미늄 50%)
+              </span>
+              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                {Number.isInteger(layer3.screen1_pct)
+                  ? layer3.screen1_pct.toFixed(0)
+                  : layer3.screen1_pct.toFixed(1)}%
               </span>
             </div>
-            <div className="text-[11px] text-slate-500 mt-1">{layer3.screen1_reason}</div>
+            <div className="text-[11px] text-slate-500 mt-1 break-keep">{layer3.screen1_reason}</div>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200 rounded p-2">
-            <div className="flex items-baseline justify-between">
-              <span className="font-semibold text-slate-700">스크린 2 (고투습 산광·보온)</span>
-              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+          <div className="bg-slate-50 border border-slate-200 rounded p-2 min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+              <span className="font-semibold text-slate-700 whitespace-nowrap">
+                스크린 2(고투습 산광 · 보온)
+              </span>
+              <span className="font-mono text-sm font-bold text-slate-900 tabular-nums whitespace-nowrap">
                 {layer3.screen2_pct.toFixed(1)}%
               </span>
             </div>
-            <div className="text-[11px] text-slate-500 mt-1">{layer3.screen2_reason}</div>
+            <div className="text-[11px] text-slate-500 mt-1 break-keep">{layer3.screen2_reason}</div>
           </div>
         </div>
 
