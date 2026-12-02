@@ -1344,20 +1344,30 @@ function clampScore(v: number): number {
   return Math.max(0, Math.min(100, v));
 }
 
+export const PAI_OPTIMAL_RANGES = {
+  tempMinC: 18.0,
+  tempMaxC: 25.0,
+  rhMinPct: 55.0,
+  rhMaxPct: 75.0,
+  vpdMinKpa: 0.65,
+  vpdMaxKpa: 1.25,
+} as const;
+
 /**
  * [PAI 요소 1] 주간 온도 적합도 (0~100점, 가중치 30%)
  * - 최적: 18~25°C (100점)
  */
 export function calcPaiTempSuitability(tIn: number): number {
+  const { tempMinC, tempMaxC } = PAI_OPTIMAL_RANGES;
   let raw = 100;
-  if (tIn < 18.0) {
+  if (tIn < tempMinC) {
     raw =
       tIn >= 14.0
-        ? 100 - ((18.0 - tIn) / 4.0) * 55
+        ? 100 - ((tempMinC - tIn) / 4.0) * 55
         : 45 - ((14.0 - tIn) / 6.0) * 45;
-  } else if (tIn > 25.0) {
+  } else if (tIn > tempMaxC) {
     if (tIn <= 28.0) {
-      raw = 100 - ((tIn - 25.0) / 3.0) * 30;
+      raw = 100 - ((tIn - tempMaxC) / 3.0) * 30;
     } else if (tIn <= 33.0) {
       raw = 70 - ((tIn - 28.0) / 5.0) * 55;
     } else {
@@ -1372,15 +1382,16 @@ export function calcPaiTempSuitability(tIn: number): number {
  * - 최적: 55~75% (100점)
  */
 export function calcPaiRhSuitability(rhIn: number): number {
+  const { rhMinPct, rhMaxPct } = PAI_OPTIMAL_RANGES;
   let raw = 100;
-  if (rhIn < 55.0) {
+  if (rhIn < rhMinPct) {
     raw =
       rhIn >= 40.0
-        ? 100 - ((55.0 - rhIn) / 15.0) * 35
+        ? 100 - ((rhMinPct - rhIn) / 15.0) * 35
         : 65 - ((40.0 - rhIn) / 20.0) * 65;
-  } else if (rhIn > 75.0) {
+  } else if (rhIn > rhMaxPct) {
     if (rhIn <= 85.0) {
-      raw = 100 - ((rhIn - 75.0) / 10.0) * 35;
+      raw = 100 - ((rhIn - rhMaxPct) / 10.0) * 35;
     } else if (rhIn <= 95.0) {
       raw = 65 - ((rhIn - 85.0) / 10.0) * 50;
     } else {
@@ -1395,15 +1406,16 @@ export function calcPaiRhSuitability(rhIn: number): number {
  * - 최적: 0.65~1.25 kPa (100점)
  */
 export function calcPaiVpdSuitability(vpdKpa: number): number {
+  const { vpdMinKpa, vpdMaxKpa } = PAI_OPTIMAL_RANGES;
   let raw = 100;
-  if (vpdKpa < 0.65) {
+  if (vpdKpa < vpdMinKpa) {
     raw =
       vpdKpa >= 0.40
-        ? 100 - ((0.65 - vpdKpa) / 0.25) * 45
+        ? 100 - ((vpdMinKpa - vpdKpa) / 0.25) * 45
         : 55 - ((0.40 - vpdKpa) / 0.30) * 55;
-  } else if (vpdKpa > 1.25) {
+  } else if (vpdKpa > vpdMaxKpa) {
     if (vpdKpa <= 1.80) {
-      raw = 100 - ((vpdKpa - 1.25) / 0.55) * 40;
+      raw = 100 - ((vpdKpa - vpdMaxKpa) / 0.55) * 40;
     } else if (vpdKpa <= 2.60) {
       raw = 60 - ((vpdKpa - 1.80) / 0.80) * 45;
     } else {

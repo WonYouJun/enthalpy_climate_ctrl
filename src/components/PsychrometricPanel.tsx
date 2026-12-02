@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   EnvInput,
+  PAI_OPTIMAL_RANGES,
   SimulationOutput,
   calcEnthalpyKjKg,
   calcHumidityRatio,
@@ -720,18 +721,21 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
           {
             key: 'temp',
             label: '온도(30%)',
+            rangeText: `적정 ${PAI_OPTIMAL_RANGES.tempMinC}~${PAI_OPTIMAL_RANGES.tempMaxC}°C`,
             score: pai.tempScore,
             sharePct: pai.tempPenaltySharePct,
           },
           {
             key: 'rh',
             label: '습도(30%)',
+            rangeText: `적정 ${PAI_OPTIMAL_RANGES.rhMinPct}~${PAI_OPTIMAL_RANGES.rhMaxPct}%`,
             score: pai.rhScore,
             sharePct: pai.rhPenaltySharePct,
           },
           {
             key: 'vpd',
             label: 'VPD(40%)',
+            rangeText: `적정 ${PAI_OPTIMAL_RANGES.vpdMinKpa}~${PAI_OPTIMAL_RANGES.vpdMaxKpa} kPa`,
             score: pai.vpdScore,
             sharePct: pai.vpdPenaltySharePct,
           },
@@ -765,13 +769,13 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
               </span>
             </div>
 
-            {/* 2행: PAI 점수(좌) + 온도/습도/VPD 충족률 가로 분해(우) */}
-            <div className="flex flex-col @[350px]:flex-row @[350px]:items-center gap-2 min-w-0">
-              <div className="bg-white/85 border border-slate-200/90 rounded px-2 py-1 shrink-0 min-w-[82px]">
+            {/* 2행: PAI 점수(좌) + 항목별 적합도 가로 분해(우) */}
+            <div className="flex flex-col @[370px]:flex-row @[370px]:items-stretch gap-2 min-w-0">
+              <div className="bg-white/85 border border-slate-200/90 rounded px-2 py-1.5 shrink-0 min-w-[82px] flex flex-col justify-center">
                 <div className={`font-mono text-xl font-extrabold tabular-nums leading-tight ${paiStyle.valueClass}`}>
                   {pai.score.toFixed(1)}%
                 </div>
-                <div className="w-full h-1 bg-slate-100 rounded overflow-hidden mt-0.5">
+                <div className="w-full h-1 bg-slate-100 rounded overflow-hidden mt-1">
                   <div
                     className={`h-full transition-all duration-200 ${paiStyle.barClass}`}
                     style={{ width: `${pai.score}%` }}
@@ -779,27 +783,35 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-1 flex-1 min-w-0">
-                {factors.map((f) => (
-                  <div
-                    key={f.key}
-                    className="bg-white/85 border border-slate-200/90 rounded px-1.5 py-1 flex flex-col justify-between min-w-0"
-                  >
-                    <div className="text-[9.5px] text-slate-500 truncate">{f.label}</div>
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-1 min-w-0">
-                      <span className="font-mono text-[11px] font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
-                        {f.score.toFixed(0)}%
-                      </span>
-                      <span
-                        className={`font-mono text-[9.5px] font-semibold tabular-nums whitespace-nowrap ${
-                          f.sharePct > 0 ? 'text-rose-700' : 'text-emerald-700'
-                        }`}
-                      >
-                        {f.sharePct > 0 ? `-${f.sharePct}%` : '충족'}
-                      </span>
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="text-[10px] font-semibold text-slate-600 leading-none">
+                  항목별 적합도
+                </div>
+                <div className="grid grid-cols-1 @[240px]:grid-cols-3 gap-1 min-w-0">
+                  {factors.map((f) => (
+                    <div
+                      key={f.key}
+                      className="bg-white/85 border border-slate-200/90 rounded px-1.5 py-1 flex flex-col justify-between gap-0.5 min-w-0"
+                    >
+                      <div className="text-[9.5px] text-slate-500 truncate">{f.label}</div>
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-1 min-w-0">
+                        <span className="font-mono text-[11px] font-extrabold text-slate-900 tabular-nums whitespace-nowrap">
+                          {f.score.toFixed(0)}%
+                        </span>
+                        <span
+                          className={`font-mono text-[9.5px] font-semibold tabular-nums whitespace-nowrap ${
+                            f.sharePct > 0 ? 'text-rose-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {f.sharePct > 0 ? `-${f.sharePct}%` : '충족'}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[9px] text-slate-400 tabular-nums break-words leading-tight">
+                        {f.rangeText}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
 
