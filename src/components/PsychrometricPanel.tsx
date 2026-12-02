@@ -4,11 +4,19 @@ import {
   SimulationOutput,
   calcEnthalpyKjKg,
   calcHumidityRatio,
+  calcPollinationActivityIndex,
+  calcPollenViabilityIndex,
 } from '../engine/enthalpyEngine';
+import {
+  DailyTrajectoryPoint,
+  derivePviThermalInputs,
+} from '../engine/dailyStrategy';
 
 interface PsychrometricPanelProps {
   input: EnvInput;
   result: SimulationOutput;
+  dailyTrajectory?: DailyTrajectoryPoint[];
+  selectedPeriodId?: string;
 }
 
 const CHART_W = 440;
@@ -44,9 +52,18 @@ interface HoverInfo {
   pointColorClass?: string;
 }
 
-export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, result }) => {
+export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
+  input,
+  result,
+  dailyTrajectory,
+  selectedPeriodId,
+}) => {
   const { layer1 } = result;
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [pviManualMode, setPviManualMode] = useState(false);
+  const [manualT24, setManualT24] = useState(21.5);
+  const [manualTNight, setManualTNight] = useState(18.0);
+  const [manualPeakH, setManualPeakH] = useState(0);
 
   // 상대습도 곡선 (20%, 40%, 60%, 80%, 100%)
   const rhCurves = useMemo(() => {
@@ -651,6 +668,279 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({ input, r
                 <div className={`text-[11px] font-medium px-2 py-1 rounded border ${dewStatus.driverClass}`}>
                   {condDriverSummary}
                 </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 수정벌 활동률 (PAI) & 화분 활력 지수 (PVI) 소카드 (보고서 4.3.1절) */}
+      {(() => {
+        const pai = calcPollinationActivityIndex(
+          input.t_in,
+          input.rh_in,
+          layer1.vpd_in_kpa,
+          input.is_night
+        );
+        const paiStyle =
+          pai.level === 'optimal'
+            ? {
+                cardClass: 'bg-emerald-50/55 border-emerald-200',
+                badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+                valueClass: 'text-emerald-700',
+                barClass: 'bg-emerald-600',
+                summaryClass: 'bg-white/85 border-emerald-200 text-slate-700',
+              }
+            : pai.level === 'moderate'
+              ? {
+                  cardClass: 'bg-amber-50/75 border-amber-300',
+                  badgeClass: 'bg-amber-100 text-amber-900 border-amber-300',
+                  valueClass: 'text-amber-700',
+                  barClass: 'bg-amber-500',
+                  summaryClass: 'bg-amber-100/60 border-amber-200 text-amber-900',
+                }
+              : {
+                  cardClass: 'bg-rose-50/85 border-rose-300',
+                  badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+                  valueClass: 'text-rose-700',
+                  barClass: 'bg-rose-600',
+                  summaryClass: 'bg-rose-100/70 border-rose-200 text-rose-900',
+                };
+
+        const derivedPviInput = derivePviThermalInputs(
+          dailyTrajectory,
+          input,
+          selectedPeriodId
+        );
+        const activePviInput = pviManualMode
+          ? {
+              t24AvgC: manualT24,
+              tNightMinC: manualTNight,
+              peakOver32Hours: manualPeakH,
+            }
+          : derivedPviInput;
+        const pvi = calcPollenViabilityIndex(activePviInput);
+
+        const factors = [
+          {
+            key: 'temp',
+            label: '온도 충족률 (30%)',
+            score: pai.tempScore,
+            sharePct: pai.tempPenaltySharePct,
+            loss: pai.tempWeightedLoss,
+          },
+          {
+            key: 'rh',
+            label: '습도 충족률 (30%)',
+            score: pai.rhScore,
+            sharePct: pai.rhPenaltySharePct,
+            loss: pai.rhWeightedLoss,
+          },
+          {
+            key: 'vpd',
+            label: 'VPD 충족률 (40%)',
+            score: pai.vpdScore,
+            sharePct: pai.vpdPenaltySharePct,
+            loss: pai.vpdWeightedLoss,
+          },
+        ];
+
+        const handleTogglePviMode = () => {
+          if (!pviManualMode) {
+            setManualT24(derivedPviInput.t24AvgC);
+            setManualTNight(derivedPviInput.tNightMinC);
+            setManualPeakH(derivedPviInput.peakOver32Hours);
+          }
+          setPviManualMode((v) => !v);
+        };
+
+        return (
+          <div className={`border rounded-md p-3 space-y-2.5 ${paiStyle.cardClass}`}>
+            {/* 헤더 및 등급 배지 */}
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-900">수정벌 활동률 (PAI)</span>
+                  <span className="text-[10px] font-medium text-slate-500">
+                    당일 뒤영벌 활동 지수
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  직접 측정값이 아닌 온습도·VPD 기반 운영용 평가 지수
+                </div>
+              </div>
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded border whitespace-nowrap shrink-0 ${paiStyle.badgeClass}`}
+              >
+                {pai.statusLabel} ({pai.level === 'optimal' ? '≥90%' : pai.level === 'moderate' ? '70~89%' : '<70%'})
+              </span>
+            </div>
+
+            {/* 종합 PAI 점수 및 등급별 해석 */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white/75 border border-slate-200/80 rounded px-2.5 py-2">
+              <div className="flex items-center gap-3">
+                <div className={`font-mono text-2xl font-extrabold tabular-nums leading-none ${paiStyle.valueClass}`}>
+                  {pai.score.toFixed(1)}%
+                </div>
+                <div className="w-20 h-2 bg-slate-100 border border-slate-200 rounded overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-200 ${paiStyle.barClass}`}
+                    style={{ width: `${pai.score}%` }}
+                  />
+                </div>
+              </div>
+              <div className="text-[11px] font-semibold text-slate-700 text-right">
+                {pai.statusDescription}
+              </div>
+            </div>
+
+            {/* 부족 지표 분해 (Factor Breakdown) */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-semibold text-slate-600">
+                <span>부족 지표 분해 (Factor Breakdown)</span>
+                <span className="font-mono tabular-nums">
+                  {pai.score < 99.9
+                    ? `총 감점 -${(100 - pai.score).toFixed(1)}%p`
+                    : '감점 없음 (100% 충족)'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {factors.map((f) => {
+                  const barTone =
+                    f.score >= 90
+                      ? 'bg-emerald-500'
+                      : f.score >= 70
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500';
+                  return (
+                    <div
+                      key={f.key}
+                      className="bg-white/85 border border-slate-200/90 rounded px-2 py-1.5 space-y-1"
+                    >
+                      <div className="text-[10px] text-slate-500 truncate">{f.label}</div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="font-mono text-xs font-extrabold text-slate-900 tabular-nums">
+                          {f.score.toFixed(0)}%
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] font-semibold tabular-nums ${
+                            f.sharePct > 0 ? 'text-rose-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {f.sharePct > 0 ? `원인 ${f.sharePct}%` : '충족'}
+                        </span>
+                      </div>
+                      <div className="w-full h-1 bg-slate-100 rounded overflow-hidden">
+                        <div className={`h-full ${barTone}`} style={{ width: `${f.score}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 주요 제한 요인 한 줄 요약 */}
+            <div className={`text-[11px] font-medium px-2 py-1 rounded border ${paiStyle.summaryClass}`}>
+              주요 제한 요인: {pai.summary}
+            </div>
+
+            {/* 보조 연계: PVI (개화 화방 화분 활력 지수) */}
+            <div className="border-t border-slate-200/80 pt-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[11px] font-bold text-slate-800 whitespace-nowrap">
+                    화분 활력 지수 (PVI)
+                  </span>
+                  <span
+                    className={`font-mono text-xs font-extrabold tabular-nums ${
+                      pvi.isLowViability ? 'text-rose-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {pvi.score.toFixed(1)}%
+                  </span>
+                  <span
+                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                      pvi.isLowViability
+                        ? 'bg-rose-100 text-rose-800 border-rose-300'
+                        : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    }`}
+                  >
+                    {pvi.statusLabel}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleTogglePviMode}
+                  className="text-[10px] font-semibold text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded px-1.5 py-0.5 whitespace-nowrap cursor-pointer"
+                >
+                  {pviManualMode ? '9P 자동 연동' : '10일 이력 입력'}
+                </button>
+              </div>
+
+              {pviManualMode ? (
+                <div className="grid grid-cols-3 gap-1.5 bg-white/85 border border-slate-200 rounded p-1.5 text-[10px]">
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500">10일 T24 (°C)</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={10}
+                      max={35}
+                      value={manualT24}
+                      onChange={(e) => setManualT24(Number(e.target.value) || 0)}
+                      className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500">야간최저 (°C)</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={8}
+                      max={30}
+                      value={manualTNight}
+                      onChange={(e) => setManualTNight(Number(e.target.value) || 0)}
+                      className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-slate-500">&gt;32°C 노출 (h)</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={0}
+                      max={10}
+                      value={manualPeakH}
+                      onChange={(e) => setManualPeakH(Number(e.target.value) || 0)}
+                      className="font-mono text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 w-full"
+                    />
+                  </label>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px] text-slate-600 tabular-nums">
+                  <div className="bg-white/70 border border-slate-200/80 rounded px-1.5 py-1 flex items-center justify-between">
+                    <span>T24</span>
+                    <span className="font-bold text-slate-900">{activePviInput.t24AvgC.toFixed(1)}°C</span>
+                  </div>
+                  <div className="bg-white/70 border border-slate-200/80 rounded px-1.5 py-1 flex items-center justify-between">
+                    <span>야간최저</span>
+                    <span className="font-bold text-slate-900">{activePviInput.tNightMinC.toFixed(1)}°C</span>
+                  </div>
+                  <div className="bg-white/70 border border-slate-200/80 rounded px-1.5 py-1 flex items-center justify-between">
+                    <span>&gt;32°C</span>
+                    <span className="font-bold text-slate-900">{activePviInput.peakOver32Hours.toFixed(1)}h</span>
+                  </div>
+                </div>
+              )}
+
+              <div
+                className={`text-[10.5px] font-medium px-2 py-1 rounded border ${
+                  pvi.isLowViability
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-white/75 border-slate-200 text-slate-600'
+                }`}
+              >
+                {pvi.guidance}
               </div>
             </div>
           </div>

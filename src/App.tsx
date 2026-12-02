@@ -125,21 +125,25 @@ export default function App() {
     () => evaluateNightRhSafetyInterlock(sim.input),
     [sim.input]
   );
-  const activeTrajectoryPoint = useMemo(() => {
-    const traj = computeDailyTrajectory(
+  const dailyTrajectory = useMemo(
+    () =>
+      computeDailyTrajectory(
+        sim.selectedStageId,
+        activeStrategy,
+        sim.input.altitude_m,
+        { nightRhInterlockActive: nightRhSafety.interlockTriggered }
+      ),
+    [
       sim.selectedStageId,
-      activeStrategy,
       sim.input.altitude_m,
-      { nightRhInterlockActive: nightRhSafety.interlockTriggered }
-    );
-    return traj.find((p) => p.periodId === sim.selectedPeriodId);
-  }, [
-    sim.selectedStageId,
-    sim.selectedPeriodId,
-    sim.input.altitude_m,
-    activeStrategy,
-    nightRhSafety.interlockTriggered,
-  ]);
+      activeStrategy,
+      nightRhSafety.interlockTriggered,
+    ]
+  );
+  const activeTrajectoryPoint = useMemo(
+    () => dailyTrajectory.find((p) => p.periodId === sim.selectedPeriodId),
+    [dailyTrajectory, sim.selectedPeriodId]
+  );
   const nightRhInterlockReverted = Boolean(
     strategyLinked && activeTrajectoryPoint?.rh_reverted_by_interlock
   );
@@ -506,7 +510,12 @@ export default function App() {
         {/* 하단 3열 패널: 좌측(습공기선도·현열/잠열) · 중앙(Layer 1→2→3 판정) · 우측(온실 단면) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           <div className="lg:col-span-4">
-            <PsychrometricPanel input={sim.input} result={result} />
+            <PsychrometricPanel
+              input={sim.input}
+              result={result}
+              dailyTrajectory={dailyTrajectory}
+              selectedPeriodId={sim.selectedPeriodId}
+            />
           </div>
           <div className="lg:col-span-4">
             <DecisionLogPanel

@@ -1310,3 +1310,290 @@ export function toggleOperatingFlag(
 
   return syncOperatingFlags(inp, periodIsNight, nextOverrides);
 }
+
+export type PaiStatusLevel = 'optimal' | 'moderate' | 'warning';
+
+export interface PollinationActivityResult {
+  /** 종합 수정벌 활동 지수 PAI (0~100%) */
+  score: number;
+  /** 주간 온도 적합도 (0~100점, 가중치 30%) */
+  tempScore: number;
+  /** 상대습도 적합도 (0~100점, 가중치 30%) */
+  rhScore: number;
+  /** VPD 적합도 (0~100점, 가중치 40%) */
+  vpdScore: number;
+  /** PAI 하락 원인 중 각 요인별 부족 기여 비중 (합 100%, 감점 없을 시 0%) */
+  tempPenaltySharePct: number;
+  rhPenaltySharePct: number;
+  vpdPenaltySharePct: number;
+  /** 각 요인별 가중 감점 (%p) */
+  tempWeightedLoss: number;
+  rhWeightedLoss: number;
+  vpdWeightedLoss: number;
+  /** 상태 등급: optimal(>=90), moderate(70~89.9), warning(<70) */
+  level: PaiStatusLevel;
+  /** 상태 배지 문구 */
+  statusLabel: string;
+  /** 등급별 상세 해석 (보고서 4.3.1절 기준) */
+  statusDescription: string;
+  /** 주요 제한 요인 한 줄 요약 */
+  summary: string;
+}
+
+function clampScore(v: number): number {
+  return Math.max(0, Math.min(100, v));
+}
+
+/**
+ * [PAI 요소 1] 주간 온도 적합도 (0~100점, 가중치 30%)
+ * - 최적: 18~25°C (100점)
+ */
+export function calcPaiTempSuitability(tIn: number): number {
+  let raw = 100;
+  if (tIn < 18.0) {
+    raw =
+      tIn >= 14.0
+        ? 100 - ((18.0 - tIn) / 4.0) * 55
+        : 45 - ((14.0 - tIn) / 6.0) * 45;
+  } else if (tIn > 25.0) {
+    if (tIn <= 28.0) {
+      raw = 100 - ((tIn - 25.0) / 3.0) * 30;
+    } else if (tIn <= 33.0) {
+      raw = 70 - ((tIn - 28.0) / 5.0) * 55;
+    } else {
+      raw = 15 - ((tIn - 33.0) / 4.0) * 15;
+    }
+  }
+  return Number(clampScore(raw).toFixed(1));
+}
+
+/**
+ * [PAI 요소 2] 상대습도 적합도 (0~100점, 가중치 30%)
+ * - 최적: 55~75% (100점)
+ */
+export function calcPaiRhSuitability(rhIn: number): number {
+  let raw = 100;
+  if (rhIn < 55.0) {
+    raw =
+      rhIn >= 40.0
+        ? 100 - ((55.0 - rhIn) / 15.0) * 35
+        : 65 - ((40.0 - rhIn) / 20.0) * 65;
+  } else if (rhIn > 75.0) {
+    if (rhIn <= 85.0) {
+      raw = 100 - ((rhIn - 75.0) / 10.0) * 35;
+    } else if (rhIn <= 95.0) {
+      raw = 65 - ((rhIn - 85.0) / 10.0) * 50;
+    } else {
+      raw = 15 - ((rhIn - 95.0) / 5.0) * 15;
+    }
+  }
+  return Number(clampScore(raw).toFixed(1));
+}
+
+/**
+ * [PAI 요소 3] VPD 적합도 (0~100점, 가중치 40%)
+ * - 최적: 0.65~1.25 kPa (100점)
+ */
+export function calcPaiVpdSuitability(vpdKpa: number): number {
+  let raw = 100;
+  if (vpdKpa < 0.65) {
+    raw =
+      vpdKpa >= 0.40
+        ? 100 - ((0.65 - vpdKpa) / 0.25) * 45
+        : 55 - ((0.40 - vpdKpa) / 0.30) * 55;
+  } else if (vpdKpa > 1.25) {
+    if (vpdKpa <= 1.80) {
+      raw = 100 - ((vpdKpa - 1.25) / 0.55) * 40;
+    } else if (vpdKpa <= 2.60) {
+      raw = 60 - ((vpdKpa - 1.80) / 0.80) * 45;
+    } else {
+      raw = 15 - ((vpdKpa - 2.60) / 1.0) * 15;
+    }
+  }
+  return Number(clampScore(raw).toFixed(1));
+}
+
+/**
+ * 수정벌(뒤영벌) 활동률 지수 (PAI: Pollination Activity Index, 0~100%)
+ * - 보고서 4.3.1절 기준: 주간 온도(30%) + 상대습도(30%) + VPD(40%)
+ * - 직접 측정값이 아닌 온습도·VPD 기반 운영용 평가 지수
+ */
+export function calcPollinationActivityIndex(
+  tIn: number,
+  rhIn: number,
+  vpdKpa: number,
+  isNight: boolean
+): PollinationActivityResult {
+  const tempScore = calcPaiTempSuitability(tIn);
+  const rhScore = calcPaiRhSuitability(rhIn);
+  const vpdScore = calcPaiVpdSuitability(vpdKpa);
+
+  const score = Number(
+    clampScore(tempScore * 0.3 + rhScore * 0.3 + vpdScore * 0.4).toFixed(1)
+  );
+
+  const tempWeightedLoss = Number(((100 - tempScore) * 0.3).toFixed(1));
+  const rhWeightedLoss = Number(((100 - rhScore) * 0.3).toFixed(1));
+  const vpdWeightedLoss = Number(((100 - vpdScore) * 0.4).toFixed(1));
+  const totalLoss = tempWeightedLoss + rhWeightedLoss + vpdWeightedLoss;
+
+  const tempPenaltySharePct =
+    totalLoss > 0.05 ? Math.round((tempWeightedLoss / totalLoss) * 100) : 0;
+  const rhPenaltySharePct =
+    totalLoss > 0.05 ? Math.round((rhWeightedLoss / totalLoss) * 100) : 0;
+  const vpdPenaltySharePct =
+    totalLoss > 0.05
+      ? Math.max(0, 100 - tempPenaltySharePct - rhPenaltySharePct)
+      : 0;
+
+  const level: PaiStatusLevel =
+    score >= 90 ? 'optimal' : score >= 70 ? 'moderate' : 'warning';
+  const statusLabel =
+    level === 'optimal' ? '최적' : level === 'moderate' ? '보통' : '경고';
+  const statusDescription =
+    level === 'optimal'
+      ? '뒤영벌 비행 및 진동 수분 왕성, 꽃물림 자국 뚜렷'
+      : level === 'moderate'
+        ? '미세 환경 보정 필요'
+        : '벌 활동 정체 또는 꽃가루 뭉침 위험';
+
+  const penalties: Array<{ impact: number; text: string }> = [];
+  if (tempScore < 98) {
+    penalties.push({
+      impact: tempWeightedLoss,
+      text:
+        tIn > 25.0
+          ? `고온 편차(${tIn.toFixed(1)}°C)로 활동 저하 주의`
+          : `저온 편차(${tIn.toFixed(1)}°C)로 비행 둔화 주의`,
+    });
+  }
+  if (rhScore < 98) {
+    penalties.push({
+      impact: rhWeightedLoss,
+      text:
+        rhIn > 75.0
+          ? `RH 고습(${rhIn.toFixed(0)}%)으로 꽃가루 뭉침 주의`
+          : `RH 저습(${rhIn.toFixed(0)}%)으로 주두 건조 주의`,
+    });
+  }
+  if (vpdScore < 98) {
+    penalties.push({
+      impact: vpdWeightedLoss,
+      text:
+        vpdKpa < 0.65
+          ? `저VPD(${vpdKpa.toFixed(2)} kPa) 주의`
+          : `고VPD(${vpdKpa.toFixed(2)} kPa) 수분 스트레스 주의`,
+    });
+  }
+
+  penalties.sort((a, b) => b.impact - a.impact);
+
+  const nightTag = isNight ? ' · 야간 시간대(주간 기준 환산)' : '';
+  const summary =
+    penalties.length === 0
+      ? `온도·습도·VPD 3요소 모두 최적 범위 유지${nightTag}`
+      : `${penalties.map((p) => p.text).join(' · ')}${nightTag}`;
+
+  return {
+    score,
+    tempScore,
+    rhScore,
+    vpdScore,
+    tempPenaltySharePct,
+    rhPenaltySharePct,
+    vpdPenaltySharePct,
+    tempWeightedLoss,
+    rhWeightedLoss,
+    vpdWeightedLoss,
+    level,
+    statusLabel,
+    statusDescription,
+    summary,
+  };
+}
+
+export interface PollenViabilityInput {
+  /** 최근 10일 기준 24시간 평균온도 T24 (°C) */
+  t24AvgC: number;
+  /** 최근 10일 기준 야간 최저온도 T_night (°C) */
+  tNightMinC: number;
+  /** 주간 피크 고온 (> 32°C) 일평균 노출 시간 (h) */
+  peakOver32Hours: number;
+}
+
+export interface PollenViabilityResult {
+  /** 개화 화방 화분 활력 지수 PVI (0~100%) */
+  score: number;
+  /** T24 적합도 (0~100점) */
+  t24Score: number;
+  /** T_night 적합도 (0~100점) */
+  tNightScore: number;
+  /** 주간 >32°C 피크 고온 감점 (점) */
+  peakPenalty: number;
+  /** PVI < 75% 여부 */
+  isLowViability: boolean;
+  /** 상태 등급 라벨 */
+  statusLabel: string;
+  /** 75% 미만 시 야간·조조 환기 강온 및 수분 점검 안내 */
+  guidance: string;
+}
+
+/**
+ * 개화 화방 화분 활력 지수 (PVI: Pollen Viability Index, 0~100%)
+ * - 최근 10일 기준 T24 ≤ 21~22°C 적합도 + 야간 최저온도 T_night ≤ 19~20°C 적합도 - 주간 피크 고온(>32°C) 노출 시간 감점
+ */
+export function calcPollenViabilityIndex(
+  pviInput: PollenViabilityInput
+): PollenViabilityResult {
+  const { t24AvgC, tNightMinC, peakOver32Hours } = pviInput;
+
+  // 1. T24 적합도 (≤ 21~22°C 최적)
+  let t24Raw = 100;
+  if (t24AvgC > 21.0 && t24AvgC <= 22.0) {
+    t24Raw = 100 - (t24AvgC - 21.0) * 10; // 22°C에서 90점
+  } else if (t24AvgC > 22.0 && t24AvgC <= 26.0) {
+    t24Raw = 90 - ((t24AvgC - 22.0) / 4.0) * 50; // 26°C에서 40점
+  } else if (t24AvgC > 26.0) {
+    t24Raw = 40 - (t24AvgC - 26.0) * 10;
+  } else if (t24AvgC < 17.0) {
+    t24Raw = 100 - (17.0 - t24AvgC) * 10;
+  }
+  const t24Score = Number(clampScore(t24Raw).toFixed(1));
+
+  // 2. T_night 적합도 (≤ 19~20°C 최적)
+  let tNightRaw = 100;
+  if (tNightMinC > 19.0 && tNightMinC <= 20.0) {
+    tNightRaw = 100 - (tNightMinC - 19.0) * 10; // 20°C에서 90점
+  } else if (tNightMinC > 20.0 && tNightMinC <= 24.0) {
+    tNightRaw = 90 - ((tNightMinC - 20.0) / 4.0) * 55; // 24°C에서 35점
+  } else if (tNightMinC > 24.0) {
+    tNightRaw = 35 - (tNightMinC - 24.0) * 10;
+  } else if (tNightMinC < 14.0) {
+    tNightRaw = 100 - (14.0 - tNightMinC) * 10;
+  }
+  const tNightScore = Number(clampScore(tNightRaw).toFixed(1));
+
+  // 3. 주간 피크 고온 (> 32°C) 노출 시간 감점
+  const peakHours = Math.max(0, peakOver32Hours);
+  const peakPenalty = Number(Math.min(45, peakHours * 8.5).toFixed(1));
+
+  const score = Number(
+    clampScore(t24Score * 0.5 + tNightScore * 0.5 - peakPenalty).toFixed(1)
+  );
+  const isLowViability = score < 75.0;
+  const statusLabel = isLowViability ? '활력 저하 (<75%)' : '활력 양호 (≥75%)';
+
+  const guidance = isLowViability
+    ? 'PVI 75% 미만: 야간·조조(P1~P3) 천창 환기·강온 우선 및 진동 수분기·수정벌 투입 밀도 점검 권장'
+    : '화분 활력 안정(≥75%) · 현 T24·야간 최저온도 관리 범위 유지';
+
+  return {
+    score,
+    t24Score,
+    tNightScore,
+    peakPenalty,
+    isLowViability,
+    statusLabel,
+    guidance,
+  };
+}

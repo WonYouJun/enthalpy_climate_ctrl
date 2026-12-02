@@ -1,5 +1,7 @@
 import {
+  EnvInput,
   PERIODS_9P,
+  PollenViabilityInput,
   STAGES_9S,
   calcEnthalpyKjKg,
   calcHumidityRatio,
@@ -617,4 +619,76 @@ export function computeDailyChartTimeline(
   }
 
   return { points: timeline, nightRhCutoffHour: cutoffHour };
+}
+
+/**
+ * 현재 일일 9P 궤적과 실내 온습도 상태를 바탕으로 PVI 산출용 24시간·야간·고온노출 추정치를 계산
+ */
+export function derivePviThermalInputs(
+  trajectory: DailyTrajectoryPoint[] | undefined,
+  input: EnvInput,
+  selectedPeriodId?: string
+): PollenViabilityInput {
+  if (!trajectory || trajectory.length === 0) {
+    const t24Fallback = input.is_night ? input.t_in + 2.0 : input.t_in - 2.5;
+    const tNightFallback = input.is_night ? input.t_in : Math.max(15.0, input.t_target - 6.0);
+    const peakFallback =
+      !input.is_night && input.t_in > 32.0
+        ? Number(Math.min(6, 1.0 + (input.t_in - 32.0) * 1.4).toFixed(1))
+        : 0;
+    return {
+      t24AvgC: Number(t24Fallback.toFixed(1)),
+      tNightMinC: Number(tNightFallback.toFixed(1)),
+      peakOver32Hours: peakFallback,
+    };
+  }
+
+  let totalHours = 0;
+  let weightedTempSum = 0;
+  let nightMin = Infinity;
+  let dayPeak = -Infinity;
+
+  for (const pt of trajectory) {
+    const dur = Math.max(0.5, pt.endHour - pt.startHour);
+    totalHours += dur;
+    weightedTempSum += pt.t_target * dur;
+    if (pt.isNight) {
+      nightMin = Math.min(nightMin, pt.t_target);
+    } else {
+      dayPeak = Math.max(dayPeak, pt.t_target);
+    }
+  }
+
+  const baseT24 = totalHours > 0 ? weightedTempSum / totalHours : input.t_target;
+  const activePt = selectedPeriodId
+    ? trajectory.find((p) => p.periodId === selectedPeriodId)
+    : undefined;
+  const refTarget = activePt ? activePt.t_target : input.t_target;
+  const indoorOffset = input.t_in - refTarget;
+
+  const t24AvgC = Number(
+    (baseT24 + (input.is_night ? indoorOffset * 0.35 : Math.max(-1.5, indoorOffset * 0.38))).toFixed(1)
+  );
+  const tNightMinC = Number(
+    (
+      (Number.isFinite(nightMin) ? nightMin : input.t_target - 5.0) +
+      (input.is_night ? indoorOffset * 0.65 : Math.max(0, indoorOffset * 0.15))
+    ).toFixed(1)
+  );
+
+  const effectiveDayPeak = Math.max(
+    Number.isFinite(dayPeak) ? dayPeak : input.t_in,
+    !input.is_night ? input.t_in : -Infinity
+  );
+
+  let peakOver32Hours = 0;
+  if (effectiveDayPeak > 32.0) {
+    peakOver32Hours = Math.min(6.0, 0.8 + (effectiveDayPeak - 32.0) * 1.3);
+  }
+
+  return {
+    t24AvgC,
+    tNightMinC,
+    peakOver32Hours: Number(peakOver32Hours.toFixed(1)),
+  };
 }
