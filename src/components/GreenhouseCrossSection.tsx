@@ -52,7 +52,12 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
 
       {/* 인터랙티브 온실 단면 SVG */}
       <div className="relative border border-slate-200 rounded-md overflow-hidden bg-slate-50">
-        <svg viewBox="0 0 460 355" className="w-full h-auto block select-none">
+        <svg
+          viewBox="0 0 460 355"
+          shapeRendering="geometricPrecision"
+          textRendering="geometricPrecision"
+          className="w-full h-auto block select-none"
+        >
           <defs>
             <linearGradient id="sky-day" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#e0f2fe" />
@@ -93,8 +98,8 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
           {!input.is_night && input.rad > 30 && (
             <g opacity={sunOpacity}>
               <circle cx="56" cy="44" r="18" fill="#f59e0b" />
-              <line x1="80" y1="54" x2="170" y2="120" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 4" />
-              <line x1="72" y1="64" x2="140" y2="145" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 4" />
+              <line x1="80" y1="48" x2="174" y2="106" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 4" />
+              <line x1="78" y1="58" x2="162" y2="122" stroke="#fbbf24" strokeWidth="1.5" strokeDasharray="4 4" />
             </g>
           )}
           {input.is_night && (
@@ -116,19 +121,61 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
             </g>
           )}
 
-          {/* 외기 풍향/풍속 유선 */}
+          {/* 외기 풍향/풍속 유선 및 텍스트 (stroke 상속 방지를 위해 텍스트와 유선 분리) */}
           {input.wind_speed >= 2.0 && (
-            <g stroke={input.wind_speed >= 15 ? '#dc2626' : '#0284c7'} strokeWidth="1.5" fill="none" opacity="0.75">
-              <path d="M 14 96 Q 36 90 58 96" />
-              <path d="M 10 112 Q 38 106 64 112" />
+            <g>
               <text
-                x="14"
-                y="84"
-                className="font-mono text-[10px] font-bold"
-                fill={input.wind_speed >= 15 ? '#dc2626' : input.is_night ? '#e2e8f0' : '#0369a1'}
+                x="12"
+                y="92"
+                stroke="none"
+                textRendering="geometricPrecision"
+                style={{
+                  fontFamily: '"Plus Jakarta Sans", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+                fontSize="12"
+                fontWeight="700"
+                fill={
+                  input.wind_speed >= 15
+                    ? input.is_night
+                      ? '#fca5a5'
+                      : '#b91c1c'
+                    : input.is_night
+                      ? '#e0f2fe'
+                      : layer1.severe_weather
+                        ? '#0c4a6e'
+                        : '#0369a1'
+                }
               >
-                풍속 {input.wind_speed.toFixed(1)} m/s {input.leeward_wind ? '(맞바람 L)' : ''}
+                풍속 {input.wind_speed.toFixed(1)} m/s
+                {input.leeward_wind && (
+                  <tspan x="12" dy="14" fontSize="10.5" fontWeight="700">
+                    (맞바람 L)
+                  </tspan>
+                )}
               </text>
+              <g
+                stroke={input.wind_speed >= 15 ? '#dc2626' : '#0284c7'}
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                fill="none"
+                opacity="0.8"
+              >
+                <path
+                  d={
+                    input.leeward_wind
+                      ? 'M 12 120 Q 34 114 56 120'
+                      : 'M 12 108 Q 34 102 56 108'
+                  }
+                />
+                <path
+                  d={
+                    input.leeward_wind
+                      ? 'M 10 133 Q 36 127 62 133'
+                      : 'M 10 122 Q 36 116 62 122'
+                  }
+                />
+              </g>
             </g>
           )}
 
