@@ -376,7 +376,7 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
             <div>직전→최종 {input.prev_vent_pct.toFixed(0)}→{layer3.roof_vent_pct.toFixed(1)}%</div>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-500 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-slate-500 pt-0.5">
             <span>
               풍상측 {report.vent_windward_pos.toFixed(1)}% · 풍하측 {report.vent_leeward_pos.toFixed(1)}%
             </span>
@@ -386,6 +386,38 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
                 : report.actuator_priority_label}
             </span>
           </div>
+
+          {(() => {
+            const step = Number.isInteger(input.max_vent_step_pct)
+              ? input.max_vent_step_pct.toFixed(0)
+              : input.max_vent_step_pct.toFixed(1);
+            const prevStr = Number.isInteger(input.prev_vent_pct)
+              ? input.prev_vent_pct.toFixed(0)
+              : input.prev_vent_pct.toFixed(1);
+            const finalStr = Number.isInteger(layer3.roof_vent_pct)
+              ? layer3.roof_vent_pct.toFixed(0)
+              : layer3.roof_vent_pct.toFixed(1);
+            const isOpening = layer3.clamped_vent_pct > input.prev_vent_pct + 0.05;
+            const isClosing = layer3.clamped_vent_pct < input.prev_vent_pct - 0.05;
+
+            const rateDesc = input.is_raining
+              ? `현재 강우(R) 긴급 안전 인터락 발동으로 변화율 제한(±${step}%p) 없이 0.0% 안전 위치로 즉시 전폐 중입니다.`
+              : isOpening
+                ? `구동기 보호를 위해 1스텝(1분)당 최대 +${step}%p씩 단계적으로 열며, 목표 개도율이나 상한에 도달하면 유지합니다(${prevStr}% → ${finalStr}%${layer3.rate_limited ? ' → …' : ''}).`
+                : isClosing
+                  ? `구동기 보호를 위해 1스텝(1분)당 최대 -${step}%p씩 단계적으로 닫으며, 목표 개도율이나 상한에 도달하면 유지합니다(${prevStr}% → ${finalStr}%${layer3.rate_limited ? ' → …' : ''}).`
+                  : `구동기 보호를 위해 1스텝(1분)당 최대 ±${step}%p씩 단계적으로 여닫으며, 목표 개도율이나 상한에 도달하면 현재 값을 유지합니다.`;
+
+            const interlockNote = input.is_raining
+              ? `평소에는 1스텝(1분)당 최대 ±${step}%p씩 단계적으로 이동합니다.`
+              : '단, 강우(R) 등 긴급 안전 인터락 발동 시에는 변화율 제한 없이 즉시 안전 위치로 이동합니다.';
+
+            return (
+              <div className="pt-1.5 border-t border-slate-200/80 text-[10.5px] text-slate-500 leading-snug break-words">
+                {rateDesc} {interlockNote}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
