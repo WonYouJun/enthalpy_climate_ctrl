@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useCallback, useRef, type MouseEvent } from 'react';
 import {
+  DynamicLspBreakdown,
   EnvInput,
   OperatingFlagKey,
   OperatingFlagOverrideMap,
@@ -7,6 +8,7 @@ import {
   PERIODS_9P,
   SCENARIO_PRESETS,
   STAGES_9S,
+  calcDynamicLsp,
   simulateStep,
   syncOperatingFlags,
   toggleOperatingFlag,
@@ -34,6 +36,7 @@ interface SimState {
   activeScenarioId: string;
   selectedStageId: string;
   selectedPeriodId: string;
+  customBaseLsp: number | null;
   input: EnvInput;
   flagOverrides: OperatingFlagOverrideMap;
   flagStatuses: OperatingFlagStatusMap;
@@ -41,9 +44,41 @@ interface SimState {
   history: CycleLogEntry[];
 }
 
+function getStrategyBaseLsp(
+  stageId: string,
+  periodId: string,
+  strategy: DailyStrategyConfig,
+  inp: EnvInput
+): number | null {
+  const safety = evaluateNightRhSafetyInterlock(inp);
+  const trajectory = computeDailyTrajectory(stageId, strategy, inp.altitude_m, {
+    nightRhInterlockActive: safety.interlockTriggered,
+  });
+  const pt = trajectory.find((p) => p.periodId === periodId);
+  return pt ? pt.dynamic_lsp_target : null;
+}
+
+function withAutoDynamicLsp(
+  inp: EnvInput,
+  stageId: string,
+  periodId: string,
+  options?: { strategyBaseLsp?: number | null; customBaseLsp?: number | null }
+): EnvInput {
+  const breakdown = calcDynamicLsp(inp, stageId, periodId, options);
+  return {
+    ...inp,
+    dynamic_lsp: breakdown.dynamicLsp,
+  };
+}
+
 function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
-  const synced = syncOperatingFlags(
+  const withLsp = withAutoDynamicLsp(
     { ...scenario.input },
+    scenario.stageId,
+    scenario.periodId
+  );
+  const synced = syncOperatingFlags(
+    withLsp,
     getPeriodIsNight(scenario.periodId),
     {}
   );
@@ -51,6 +86,7 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
     activeScenarioId: scenario.id,
     selectedStageId: scenario.stageId,
     selectedPeriodId: scenario.periodId,
+    customBaseLsp: null,
     input: synced.nextInput,
     flagOverrides: synced.nextOverrides,
     flagStatuses: synced.statuses,
@@ -63,21 +99,27 @@ function applyStrategyTargetToInput(
   inp: EnvInput,
   stageId: string,
   periodId: string,
-  strategy: DailyStrategyConfig
+  strategy: DailyStrategyConfig,
+  customBaseLsp: number | null = null
 ): EnvInput {
   const safety = evaluateNightRhSafetyInterlock(inp);
   const trajectory = computeDailyTrajectory(stageId, strategy, inp.altitude_m, {
     nightRhInterlockActive: safety.interlockTriggered,
   });
   const pt = trajectory.find((p) => p.periodId === periodId);
-  if (!pt) return inp;
-  return {
+  if (!pt) {
+    return withAutoDynamicLsp(inp, stageId, periodId, { customBaseLsp });
+  }
+  const nextBaseInput: EnvInput = {
     ...inp,
     t_target: pt.t_target,
     vpd_target: pt.vpd_target,
-    dynamic_lsp: pt.dynamic_lsp_target,
     co2_in: pt.co2_target,
   };
+  return withAutoDynamicLsp(nextBaseInput, stageId, periodId, {
+    strategyBaseLsp: pt.dynamic_lsp_target,
+    customBaseLsp,
+  });
 }
 
 export default function App() {
@@ -148,6 +190,22 @@ export default function App() {
     strategyLinked && activeTrajectoryPoint?.rh_reverted_by_interlock
   );
 
+  const dynamicLspBreakdown: DynamicLspBreakdown = useMemo(
+    () =>
+      calcDynamicLsp(sim.input, sim.selectedStageId, sim.selectedPeriodId, {
+        strategyBaseLsp: strategyLinked ? activeTrajectoryPoint?.dynamic_lsp_target ?? null : null,
+        customBaseLsp: sim.customBaseLsp,
+      }),
+    [
+      sim.input,
+      sim.selectedStageId,
+      sim.selectedPeriodId,
+      sim.customBaseLsp,
+      strategyLinked,
+      activeTrajectoryPoint?.dynamic_lsp_target,
+    ]
+  );
+
   const handleSelectScenario = (scenarioId: string) => {
     const found = SCENARIO_PRESETS.find((s) => s.id === scenarioId);
     if (!found) return;
@@ -171,17 +229,17 @@ export default function App() {
         ...prev.input,
         t_target: nextTargetTemp,
         vpd_target: nextTargetVpd,
-        dynamic_lsp: period.dynamic_lsp,
       };
       const patched = strategyLinked
-        ? applyStrategyTargetToInput(basePatched, stageId, periodId, activeStrategy)
-        : basePatched;
+        ? applyStrategyTargetToInput(basePatched, stageId, periodId, activeStrategy, null)
+        : withAutoDynamicLsp(basePatched, stageId, periodId, { customBaseLsp: null });
       const synced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
       return {
         ...prev,
         selectedStageId: stageId,
         selectedPeriodId: periodId,
         activeScenarioId: 'custom',
+        customBaseLsp: null,
         input: synced.nextInput,
         flagOverrides: synced.nextOverrides,
         flagStatuses: synced.statuses,
@@ -202,7 +260,8 @@ export default function App() {
           prev.input,
           prev.selectedStageId,
           prev.selectedPeriodId,
-          nextStrategy
+          nextStrategy,
+          null
         );
         const synced = syncOperatingFlags(
           patched,
@@ -212,6 +271,7 @@ export default function App() {
         return {
           ...prev,
           activeScenarioId: 'custom',
+          customBaseLsp: null,
           input: synced.nextInput,
           flagOverrides: synced.nextOverrides,
           flagStatuses: synced.statuses,
@@ -294,23 +354,71 @@ export default function App() {
         patch.vpd_target !== undefined ||
         patch.dynamic_lsp !== undefined ||
         patch.co2_in !== undefined;
-      const merged =
+
+      const withTargets =
         strategyLinked && !isDirectTargetOverride
           ? applyStrategyTargetToInput(
               rawMerged,
               prev.selectedStageId,
               prev.selectedPeriodId,
-              activeStrategy
+              activeStrategy,
+              prev.customBaseLsp
             )
-          : rawMerged;
+          : withAutoDynamicLsp(rawMerged, prev.selectedStageId, prev.selectedPeriodId, {
+              strategyBaseLsp: strategyLinked
+                ? getStrategyBaseLsp(
+                    prev.selectedStageId,
+                    prev.selectedPeriodId,
+                    activeStrategy,
+                    rawMerged
+                  )
+                : null,
+              customBaseLsp: prev.customBaseLsp,
+            });
+
       const synced = syncOperatingFlags(
-        merged,
+        withTargets,
         getPeriodIsNight(prev.selectedPeriodId),
         prev.flagOverrides
       );
       return {
         ...prev,
         activeScenarioId: 'custom',
+        input: synced.nextInput,
+        flagOverrides: synced.nextOverrides,
+        flagStatuses: synced.statuses,
+      };
+    });
+  };
+
+  const handleChangeBaseLsp = (nextBaseLsp: number | null) => {
+    setSim((prev) => {
+      const strategyBaseLsp = strategyLinked
+        ? getStrategyBaseLsp(
+            prev.selectedStageId,
+            prev.selectedPeriodId,
+            activeStrategy,
+            prev.input
+          )
+        : null;
+      const updatedInput = withAutoDynamicLsp(
+        prev.input,
+        prev.selectedStageId,
+        prev.selectedPeriodId,
+        {
+          strategyBaseLsp,
+          customBaseLsp: nextBaseLsp,
+        }
+      );
+      const synced = syncOperatingFlags(
+        updatedInput,
+        getPeriodIsNight(prev.selectedPeriodId),
+        prev.flagOverrides
+      );
+      return {
+        ...prev,
+        activeScenarioId: 'custom',
+        customBaseLsp: nextBaseLsp,
         input: synced.nextInput,
         flagOverrides: synced.nextOverrides,
         flagStatuses: synced.statuses,
@@ -393,9 +501,12 @@ export default function App() {
             rawSteppedInput,
             prev.selectedStageId,
             prev.selectedPeriodId,
-            activeStrategy
+            activeStrategy,
+            prev.customBaseLsp
           )
-        : rawSteppedInput;
+        : withAutoDynamicLsp(rawSteppedInput, prev.selectedStageId, prev.selectedPeriodId, {
+            customBaseLsp: prev.customBaseLsp,
+          });
       const synced = syncOperatingFlags(
         steppedInput,
         getPeriodIsNight(prev.selectedPeriodId),
@@ -481,6 +592,8 @@ export default function App() {
         {/* 패널 1 (상단): 입력 / 9S-9P 프리셋 및 슬라이더 */}
         <TopControlPanel
           input={sim.input}
+          dynamicLspBreakdown={dynamicLspBreakdown}
+          customBaseLsp={sim.customBaseLsp}
           flagStatuses={sim.flagStatuses}
           selectedStageId={sim.selectedStageId}
           selectedPeriodId={sim.selectedPeriodId}
@@ -495,6 +608,7 @@ export default function App() {
           onSelectScenario={handleSelectScenario}
           onSelectStagePeriod={handleSelectStagePeriod}
           onChangeInput={handleChangeInput}
+          onChangeBaseLsp={handleChangeBaseLsp}
           onToggleFlag={handleToggleFlag}
           onStepMinute={handleStepMinute}
           onToggleAutoRun={() => setIsAutoRunning((v) => !v)}

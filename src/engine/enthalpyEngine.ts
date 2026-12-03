@@ -1609,3 +1609,191 @@ export function calcPollenViabilityIndex(
     guidance,
   };
 }
+
+// ============================================================================
+// 5. 동적 광포화점 (Dynamic LSP) 실시간 연산 모듈
+//    Dynamic LSP = Base_LSP * K_temp * K_co2 * K_vpd
+// ============================================================================
+
+export const STAGE_LSP_FACTORS: Record<string, number> = {
+  S1: 0.75, // 육묘·정식 초기
+  S2: 0.85, // 영양생장 초기
+  S3: 0.95, // 영양생장 성기
+  S4: 0.95, // 화아분화·개화기
+  S5: 1.0,  // 착과 초기
+  S6: 1.05, // 과실 비대기
+  S7: 1.0,  // 착색·성숙기
+  S8: 1.0,  // 봄철 피크 다수확기
+  S9: 0.95, // 하계 고온·휴작 전환
+};
+
+export interface DynamicLspBreakdown {
+  /** 기준 광포화점 Base_LSP (μmol/m²/s) */
+  baseLsp: number;
+  /** 생육단계(9S) 반영 비율 */
+  stageFactor: number;
+  /** 기준값 출처 라벨 */
+  baseSourceLabel: string;
+  /** 실내 온도 (°C) */
+  tIn: number;
+  /** 실내 상대습도 (%) */
+  rhIn: number;
+  /** t_in, rh_in 기반 산출 VPD (kPa) */
+  vpdKpa: number;
+  /** 적용 CO2 농도 (ppm, 미입력 시 400 ppm) */
+  co2Ppm: number;
+  /** 온도 보정 계수 K_temp */
+  kTemp: number;
+  /** CO2 보정 계수 K_co2 */
+  kCo2: number;
+  /** VPD 보정 계수 K_vpd */
+  kVpd: number;
+  /** 반올림 전 원시 계산값 */
+  rawLsp: number;
+  /** 최종 동적 광포화점 (400~1800 μmol/m²/s) */
+  dynamicLsp: number;
+}
+
+/**
+ * 온도 보정 계수 K_temp (실내 온도 t_in 구간별 광합성 효율 반영)
+ * - 20~26°C 최적(1.00), <20°C 효소 활성 저하(0.55~1.00), >26°C 광호흡·고온 스트레스 저하
+ */
+export function calcKTempForLsp(tIn: number): number {
+  let k = 1.0;
+  if (tIn < 12.0) {
+    k = 0.55;
+  } else if (tIn < 20.0) {
+    k = 0.55 + ((tIn - 12.0) / 8.0) * 0.45;
+  } else if (tIn <= 26.0) {
+    k = 1.0;
+  } else if (tIn <= 30.0) {
+    k = 1.0 - ((tIn - 26.0) / 4.0) * 0.1;
+  } else if (tIn <= 35.0) {
+    k = 0.9 - ((tIn - 30.0) / 5.0) * 0.25;
+  } else {
+    k = Math.max(0.45, 0.65 - (tIn - 35.0) * 0.04);
+  }
+  return Number(k.toFixed(3));
+}
+
+/**
+ * CO2 보정 계수 K_co2 (실내 CO2 농도 기반, 미입력 시 기본 400 ppm)
+ * - 400 ppm 기준 1.00, 시비 상승 시 최대 1.35까지 광포화점 확장, 결핍 시 하향
+ */
+export function calcKCo2ForLsp(co2In?: number | null): { kCo2: number; co2Ppm: number } {
+  const co2Ppm =
+    co2In !== undefined && co2In !== null && Number.isFinite(co2In) && co2In > 0
+      ? co2In
+      : 400;
+  let k = 1.0;
+  if (co2Ppm < 400) {
+    k = Math.max(0.7, 1.0 - ((400 - co2Ppm) / 200) * 0.25);
+  } else if (co2Ppm <= 800) {
+    k = 1.0 + ((co2Ppm - 400) / 400) * 0.25;
+  } else if (co2Ppm <= 1200) {
+    k = 1.25 + ((co2Ppm - 800) / 400) * 0.1;
+  } else {
+    k = 1.35;
+  }
+  return { kCo2: Number(k.toFixed(3)), co2Ppm: Math.round(co2Ppm) };
+}
+
+/**
+ * VPD 보정 계수 K_vpd (t_in, rh_in으로부터 산출된 VPD 구간 반영)
+ * - 0.70~1.10 kPa 최적(1.00), 저VPD(<0.70) 기공/증산 둔화, 고VPD(>1.10) 기공 폐쇄 감쇠
+ */
+export function calcKVpdForLsp(vpdKpa: number): number {
+  let k = 1.0;
+  if (vpdKpa < 0.7) {
+    k = Math.max(0.7, 0.72 + ((vpdKpa - 0.2) / 0.5) * 0.28);
+  } else if (vpdKpa <= 1.1) {
+    k = 1.0;
+  } else if (vpdKpa <= 1.8) {
+    k = 1.0 - ((vpdKpa - 1.1) / 0.7) * 0.16;
+  } else if (vpdKpa <= 2.6) {
+    k = 0.84 - ((vpdKpa - 1.8) / 0.8) * 0.24;
+  } else {
+    k = Math.max(0.45, 0.6 - (vpdKpa - 2.6) * 0.1);
+  }
+  return Number(k.toFixed(3));
+}
+
+/**
+ * 생육 단계(9S)·일주기 시간대(9P)·전략 목표를 반영한 기준 광포화점(Base_LSP) 산출
+ */
+export function calcBaseLsp(
+  stageId: string,
+  periodId: string,
+  options?: { strategyBaseLsp?: number | null; customBaseLsp?: number | null }
+): { baseLsp: number; stageFactor: number; baseSourceLabel: string } {
+  const stageFactor = STAGE_LSP_FACTORS[stageId] ?? 1.0;
+  if (
+    options?.customBaseLsp !== undefined &&
+    options.customBaseLsp !== null &&
+    Number.isFinite(options.customBaseLsp)
+  ) {
+    return {
+      baseLsp: Math.round(Math.max(400, Math.min(1800, options.customBaseLsp))),
+      stageFactor,
+      baseSourceLabel: '사용자 지정 Base_LSP',
+    };
+  }
+  if (
+    options?.strategyBaseLsp !== undefined &&
+    options.strategyBaseLsp !== null &&
+    Number.isFinite(options.strategyBaseLsp)
+  ) {
+    return {
+      baseLsp: Math.round(Math.max(400, Math.min(1800, options.strategyBaseLsp * stageFactor))),
+      stageFactor,
+      baseSourceLabel: `일일 전략(${stageId}×${periodId})`,
+    };
+  }
+  const period = PERIODS_9P.find((p) => p.id === periodId) ?? PERIODS_9P[4];
+  return {
+    baseLsp: Math.round(Math.max(400, Math.min(1800, period.dynamic_lsp * stageFactor))),
+    stageFactor,
+    baseSourceLabel: `${stageId}×${periodId} 기준`,
+  };
+}
+
+/**
+ * 동적 광포화점 실시간 연산:
+ * Dynamic LSP = Base_LSP * K_temp * K_co2 * K_vpd
+ */
+export function calcDynamicLsp(
+  params: {
+    t_in: number;
+    rh_in: number;
+    co2_in?: number | null;
+    altitude_m?: number;
+  },
+  stageId: string,
+  periodId: string,
+  options?: { strategyBaseLsp?: number | null; customBaseLsp?: number | null }
+): DynamicLspBreakdown {
+  const pLocal = calcLocalPressureHpa(params.altitude_m ?? 36.0);
+  const { vpd_kpa: vpdKpa } = calcHumidityRatio(params.rh_in, params.t_in, pLocal);
+  const { baseLsp, stageFactor, baseSourceLabel } = calcBaseLsp(stageId, periodId, options);
+  const kTemp = calcKTempForLsp(params.t_in);
+  const { kCo2, co2Ppm } = calcKCo2ForLsp(params.co2_in);
+  const kVpd = calcKVpdForLsp(vpdKpa);
+  const rawLsp = baseLsp * kTemp * kCo2 * kVpd;
+  const dynamicLsp = Math.round(Math.max(400, Math.min(1800, rawLsp)));
+
+  return {
+    baseLsp,
+    stageFactor,
+    baseSourceLabel,
+    tIn: params.t_in,
+    rhIn: params.rh_in,
+    vpdKpa: roundTo(vpdKpa, 2),
+    co2Ppm,
+    kTemp,
+    kCo2,
+    kVpd,
+    rawLsp: roundTo(rawLsp, 1),
+    dynamicLsp,
+  };
+}
+

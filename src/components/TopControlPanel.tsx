@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Play, Pause, StepForward, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
 import {
+  DynamicLspBreakdown,
   EnvInput,
   FlagControlStatus,
   OperatingFlagKey,
@@ -14,6 +15,8 @@ import { DailyStrategySection } from './DailyStrategySection';
 
 interface TopControlPanelProps {
   input: EnvInput;
+  dynamicLspBreakdown: DynamicLspBreakdown;
+  customBaseLsp: number | null;
   flagStatuses: OperatingFlagStatusMap;
   selectedStageId: string;
   selectedPeriodId: string;
@@ -28,6 +31,7 @@ interface TopControlPanelProps {
   onSelectScenario: (scenarioId: string) => void;
   onSelectStagePeriod: (stageId: string, periodId: string) => void;
   onChangeInput: (patch: Partial<EnvInput>) => void;
+  onChangeBaseLsp: (nextBaseLsp: number | null) => void;
   onToggleFlag: (flag: OperatingFlagKey, checked: boolean) => void;
   onStepMinute: () => void;
   onToggleAutoRun: () => void;
@@ -140,6 +144,8 @@ function FlagCheckbox({ label, checked, status, onToggle }: FlagCheckboxProps) {
 
 export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   input,
+  dynamicLspBreakdown,
+  customBaseLsp,
   flagStatuses,
   selectedStageId,
   selectedPeriodId,
@@ -154,6 +160,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   onSelectScenario,
   onSelectStagePeriod,
   onChangeInput,
+  onChangeBaseLsp,
   onToggleFlag,
   onStepMinute,
   onToggleAutoRun,
@@ -467,9 +474,44 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
         </div>
       </div>
 
+      {/* 실시간 동적 광포화점 (Dynamic LSP) 자동 산출 요약 & 근거 */}
+      <div className="mt-4 bg-slate-50 border border-slate-200 rounded-md px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
+          <span className="font-semibold text-slate-800 whitespace-nowrap">
+            동적 광포화점 <span className="font-mono text-[11px] text-slate-500">dynamic_lsp</span>
+          </span>
+          <span className="font-mono text-sm font-bold text-blue-700 tabular-nums whitespace-nowrap">
+            {input.dynamic_lsp.toLocaleString()} μmol/m²/s
+          </span>
+          <span className="text-[11px] text-slate-500 whitespace-nowrap">
+            · 자동 연동 (t_in · rh_in · VPD · CO₂ · {dynamicLspBreakdown.baseSourceLabel})
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-slate-600 tabular-nums">
+          <span>
+            Base_LSP <strong className="text-slate-900">{dynamicLspBreakdown.baseLsp}</strong>
+          </span>
+          <span aria-hidden="true" className="text-slate-400">×</span>
+          <span>
+            K_temp <strong className="text-slate-900">{dynamicLspBreakdown.kTemp.toFixed(3)}</strong>
+            <span className="text-slate-400 ml-0.5">({dynamicLspBreakdown.tIn.toFixed(1)}°C)</span>
+          </span>
+          <span aria-hidden="true" className="text-slate-400">×</span>
+          <span>
+            K_co2 <strong className="text-slate-900">{dynamicLspBreakdown.kCo2.toFixed(3)}</strong>
+            <span className="text-slate-400 ml-0.5">({dynamicLspBreakdown.co2Ppm}ppm)</span>
+          </span>
+          <span aria-hidden="true" className="text-slate-400">×</span>
+          <span>
+            K_vpd <strong className="text-slate-900">{dynamicLspBreakdown.kVpd.toFixed(3)}</strong>
+            <span className="text-slate-400 ml-0.5">({dynamicLspBreakdown.vpdKpa.toFixed(2)}kPa)</span>
+          </span>
+        </div>
+      </div>
+
       {/* 접이식 고급 물리 및 보고서 확장 파라미터 */}
       {showAdvanced && (
-        <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
           <SliderControl
             label="설치 고도 (Sealy 36m)"
             code="altitude_m"
@@ -491,15 +533,36 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             onChange={(v) => onChangeInput({ ppfd: v })}
           />
           <SliderControl
-            label="동적 광포화점"
-            code="dynamic_lsp"
-            value={input.dynamic_lsp}
-            min={400}
-            max={1800}
-            step={50}
-            unit="μmol"
-            onChange={(v) => onChangeInput({ dynamic_lsp: v })}
+            label="실내 CO₂ 농도"
+            code="co2_in"
+            value={input.co2_in > 0 ? input.co2_in : 400}
+            min={300}
+            max={1300}
+            step={10}
+            unit="ppm"
+            onChange={(v) => onChangeInput({ co2_in: v })}
           />
+          <div className="flex flex-col gap-1">
+            <SliderControl
+              label="기준 광포화점"
+              code="Base_LSP"
+              value={dynamicLspBreakdown.baseLsp}
+              min={400}
+              max={1800}
+              step={50}
+              unit="μmol"
+              onChange={(v) => onChangeBaseLsp(v)}
+            />
+            {customBaseLsp !== null && (
+              <button
+                type="button"
+                onClick={() => onChangeBaseLsp(null)}
+                className="self-end text-[10.5px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+              >
+                9S·9P 기준값 복원
+              </button>
+            )}
+          </div>
           <SliderControl
             label="천창 변화율 제한"
             code="max_vent_step"
