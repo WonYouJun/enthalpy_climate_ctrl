@@ -491,58 +491,112 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
       </div>
 
       {/* 현열(ΔQ_s) / 잠열(ΔQ_l) 부하 분리 게이지 */}
-      <div className="border border-slate-200 rounded-md px-2.5 py-2 space-y-1.5 min-w-0">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-          <span className="text-[11.5px] font-semibold text-slate-800">
-            총 엔탈피 차 Δh 및 현열·잠열 부하 비중
-          </span>
-          <span className="font-mono text-[11.5px] font-bold text-slate-900 tabular-nums whitespace-nowrap">
-            Δh = {layer1.delta_h >= 0 ? '+' : ''}{layer1.delta_h.toFixed(2)} kJ/kg
-          </span>
-        </div>
+      {(() => {
+        const diffRep = layer1.enthalpy_diff_report;
+        const sPct = layer1.sensible_share_pct;
+        const lPct = layer1.latent_share_pct;
 
-        <div className="text-[10.5px] text-slate-500 flex items-center justify-between">
-          <span>방향: {deltaDir}</span>
-          <span className="font-mono tabular-nums">
-            h_in - h_tgt = {layer1.enthalpy_diff_report >= 0 ? '+' : ''}{layer1.enthalpy_diff_report.toFixed(2)}
-          </span>
-        </div>
+        const diffBadge =
+          diffRep > 0.2
+            ? {
+                text: '실내 초과(배출 필요)',
+                cls: 'text-amber-800 bg-amber-50 border-amber-200',
+              }
+            : diffRep < -0.2
+              ? {
+                  text: '실내 부족(투입 필요)',
+                  cls: 'text-sky-800 bg-sky-50 border-sky-200',
+                }
+              : {
+                  text: '목표 균형',
+                  cls: 'text-emerald-800 bg-emerald-50 border-emerald-200',
+                };
 
-        {/* 비중 스택 바 */}
-        <div className="w-full h-2.5 bg-slate-100 rounded overflow-hidden flex border border-slate-200">
-          <div
-            style={{ width: `${layer1.sensible_share_pct}%` }}
-            className="bg-amber-500 h-full transition-all duration-200"
-            title={`현열 부하 비중 ${layer1.sensible_share_pct}%`}
-          />
-          <div
-            style={{ width: `${layer1.latent_share_pct}%` }}
-            className="bg-cyan-600 h-full transition-all duration-200"
-            title={`잠열 부하 비중 ${layer1.latent_share_pct}%`}
-          />
-        </div>
+        const energyPart =
+          diffRep > 0.2
+            ? `목표 대비 에너지가 +${diffRep.toFixed(2)} kJ/kg 초과되어 배출이 필요하며`
+            : diffRep < -0.2
+              ? `목표 대비 에너지가 ${diffRep.toFixed(2)} kJ/kg 부족하여 보충(가온·가습)이 필요하며`
+              : '실내와 목표 엔탈피가 균형을 이루고 있으며';
 
-        <div className="grid grid-cols-2 gap-2 text-[11px]">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1 text-slate-700">
-              <span className="w-2 h-2 bg-amber-500 rounded-xs inline-block" />
-              현열 ΔQ_s
-            </span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
-              {layer1.delta_qs >= 0 ? '+' : ''}{layer1.delta_qs.toFixed(2)} ({layer1.sensible_share_pct.toFixed(1)}%)
-            </span>
+        const sharePart =
+          lPct - sPct > 15
+            ? `수증기(잠열) 비중(${lPct.toFixed(1)}%)이 온도(현열, ${sPct.toFixed(1)}%)보다 훨씬 큽니다.`
+            : lPct - sPct > 3
+              ? `수증기(잠열) 비중(${lPct.toFixed(1)}%)이 온도(현열, ${sPct.toFixed(1)}%)보다 높습니다.`
+              : sPct - lPct > 15
+                ? `온도(현열) 비중(${sPct.toFixed(1)}%)이 수증기(잠열, ${lPct.toFixed(1)}%)보다 훨씬 큽니다.`
+                : sPct - lPct > 3
+                  ? `온도(현열) 비중(${sPct.toFixed(1)}%)이 수증기(잠열, ${lPct.toFixed(1)}%)보다 높습니다.`
+                  : `온도(현열 ${sPct.toFixed(1)}%)와 수증기(잠열 ${lPct.toFixed(1)}%) 비중이 비슷합니다.`;
+
+        return (
+          <div className="border border-slate-200 rounded-md px-2.5 py-2 space-y-1.5 min-w-0">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span className="text-[11.5px] font-semibold text-slate-800">
+                총 엔탈피 차 Δh 및 현열·잠열 부하 비중
+              </span>
+              <span className="font-mono text-[11.5px] font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                Δh = {layer1.delta_h >= 0 ? '+' : ''}{layer1.delta_h.toFixed(2)} kJ/kg
+              </span>
+            </div>
+
+            <div className="text-[10.5px] text-slate-500 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span>방향: {deltaDir}</span>
+              <span className="inline-flex flex-wrap items-center gap-1 font-mono tabular-nums">
+                <span>
+                  h_in - h_tgt = {diffRep >= 0 ? '+' : ''}{diffRep.toFixed(2)}
+                </span>
+                <span
+                  className={`font-sans text-[10px] font-semibold px-1.5 py-0 rounded border whitespace-nowrap ${diffBadge.cls}`}
+                >
+                  {diffBadge.text}
+                </span>
+              </span>
+            </div>
+
+            {/* 쉬운 말 한 줄 요약 배너 */}
+            <div className="text-[10.5px] font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-1 break-words leading-snug">
+              {energyPart}, {sharePart}
+            </div>
+
+            {/* 비중 스택 바 */}
+            <div className="w-full h-2.5 bg-slate-100 rounded overflow-hidden flex border border-slate-200">
+              <div
+                style={{ width: `${sPct}%` }}
+                className="bg-amber-500 h-full transition-all duration-200"
+                title={`현열 부하 비중 ${sPct}%`}
+              />
+              <div
+                style={{ width: `${lPct}%` }}
+                className="bg-cyan-600 h-full transition-all duration-200"
+                title={`잠열 부하 비중 ${lPct}%`}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 @[340px]:grid-cols-2 gap-1.5 text-[11px] min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+                <span className="inline-flex items-center gap-1 text-slate-700 whitespace-nowrap">
+                  <span className="w-2 h-2 bg-amber-500 rounded-xs inline-block shrink-0" />
+                  현열 ΔQ_s (온도/열기)
+                </span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                  {layer1.delta_qs >= 0 ? '+' : ''}{layer1.delta_qs.toFixed(2)} ({sPct.toFixed(1)}%)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+                <span className="inline-flex items-center gap-1 text-slate-700 whitespace-nowrap">
+                  <span className="w-2 h-2 bg-cyan-600 rounded-xs inline-block shrink-0" />
+                  잠열 ΔQ_l (습도/수증기)
+                </span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                  {layer1.delta_ql >= 0 ? '+' : ''}{layer1.delta_ql.toFixed(2)} ({lPct.toFixed(1)}%)
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-1 text-slate-700">
-              <span className="w-2 h-2 bg-cyan-600 rounded-xs inline-block" />
-              잠열 ΔQ_l
-            </span>
-            <span className="font-mono font-semibold text-slate-900 tabular-nums">
-              {layer1.delta_ql >= 0 ? '+' : ''}{layer1.delta_ql.toFixed(2)} ({layer1.latent_share_pct.toFixed(1)}%)
-            </span>
-          </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* 추가 습공기 정밀 지표 카드 (실내 VPD / 목표 & 이슬점 / 결로여유) */}
       {(() => {
