@@ -513,7 +513,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
       {showAdvanced && (
         <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
           <SliderControl
-            label="설치 고도 (Sealy 36m)"
+            label="설치 고도 (해발)"
             code="altitude_m"
             value={input.altitude_m}
             min={0}
