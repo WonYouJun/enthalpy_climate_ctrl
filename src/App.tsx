@@ -9,6 +9,7 @@ import {
   SCENARIO_PRESETS,
   STAGES_9S,
   calcDynamicLsp,
+  calcPollenViabilityIndex,
   simulateStep,
   syncOperatingFlags,
   toggleOperatingFlag,
@@ -22,6 +23,7 @@ import {
   DailyStrategyConfig,
   cloneZones,
   computeDailyTrajectory,
+  derivePviThermalInputs,
   evaluateNightRhSafetyInterlock,
   loadSavedStrategies,
   persistSavedStrategies,
@@ -72,8 +74,13 @@ function withAutoDynamicLsp(
 }
 
 function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
+  const withDefaults: EnvInput = {
+    zone_id: 'Z-TX-01',
+    week_no: 14,
+    ...scenario.input,
+  };
   const withLsp = withAutoDynamicLsp(
-    { ...scenario.input },
+    withDefaults,
     scenario.stageId,
     scenario.periodId
   );
@@ -162,7 +169,6 @@ export default function App() {
     window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
   }, []);
 
-  const result = useMemo(() => simulateStep(sim.input), [sim.input]);
   const nightRhSafety = useMemo(
     () => evaluateNightRhSafetyInterlock(sim.input),
     [sim.input]
@@ -181,6 +187,33 @@ export default function App() {
       activeStrategy,
       nightRhSafety.interlockTriggered,
     ]
+  );
+  const pviSummary = useMemo(() => {
+    const pviIn = derivePviThermalInputs(dailyTrajectory, sim.input, sim.selectedPeriodId);
+    const pviRes = calcPollenViabilityIndex(pviIn);
+    const dayMaxVpd = dailyTrajectory.reduce(
+      (acc, p) => Math.max(acc, p.vpd_target),
+      sim.input.vpd_target
+    );
+    return {
+      tMeanC: pviIn.t24AvgC,
+      highTempHours10d: pviIn.peakOver32Hours,
+      pviScore: pviRes.score,
+      vpdMaxKpa: dayMaxVpd,
+    };
+  }, [dailyTrajectory, sim.input, sim.selectedPeriodId]);
+  const result = useMemo(
+    () =>
+      simulateStep(sim.input, {
+        zoneId: sim.input.zone_id ?? 'Z-TX-01',
+        weekNo: sim.input.week_no ?? 14,
+        stageId: sim.selectedStageId,
+        tMeanC: pviSummary.tMeanC,
+        vpdMaxKpa: pviSummary.vpdMaxKpa,
+        pviScore: pviSummary.pviScore,
+        highTempHours10d: pviSummary.highTempHours10d,
+      }),
+    [sim.input, sim.selectedStageId, pviSummary]
   );
   const activeTrajectoryPoint = useMemo(
     () => dailyTrajectory.find((p) => p.periodId === sim.selectedPeriodId),
@@ -532,6 +565,41 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [isAutoRunning, handleStepMinute]);
 
+  const handleApplyMasterPatch = useCallback(
+    (patch: Partial<EnvInput>, stageId?: string, periodId?: string) => {
+      setSim((prev) => {
+        const nextStage =
+          stageId && STAGES_9S.some((s) => s.id === stageId) ? stageId : prev.selectedStageId;
+        const nextPeriod =
+          periodId && PERIODS_9P.some((p) => p.id === periodId)
+            ? periodId
+            : prev.selectedPeriodId;
+        const merged: EnvInput = { ...prev.input, ...patch };
+        const withLsp = withAutoDynamicLsp(merged, nextStage, nextPeriod, {
+          strategyBaseLsp: strategyLinked
+            ? getStrategyBaseLsp(nextStage, nextPeriod, activeStrategy, merged)
+            : null,
+          customBaseLsp: prev.customBaseLsp,
+        });
+        const synced = syncOperatingFlags(
+          withLsp,
+          getPeriodIsNight(nextPeriod),
+          prev.flagOverrides
+        );
+        return {
+          ...prev,
+          activeScenarioId: 'custom',
+          selectedStageId: nextStage,
+          selectedPeriodId: nextPeriod,
+          input: synced.nextInput,
+          flagOverrides: synced.nextOverrides,
+          flagStatuses: synced.statuses,
+        };
+      });
+    },
+    [strategyLinked, activeStrategy]
+  );
+
   const handleReset = () => {
     setIsAutoRunning(false);
     setStrategyLinked(false);
@@ -636,8 +704,11 @@ export default function App() {
               input={sim.input}
               result={result}
               history={sim.history}
+              selectedStageId={sim.selectedStageId}
+              selectedPeriodId={sim.selectedPeriodId}
               nightRhInterlockReverted={nightRhInterlockReverted}
               nightRhSafety={nightRhSafety}
+              onApplyMasterPatch={handleApplyMasterPatch}
             />
           </div>
           <div className="lg:col-span-4">

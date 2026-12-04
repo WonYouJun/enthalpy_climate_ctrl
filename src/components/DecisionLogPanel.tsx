@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,9 +11,23 @@ import {
   Database,
   ChevronDown,
   ChevronUp,
+  Download,
+  Upload,
 } from 'lucide-react';
 import { EnvInput, SimulationOutput } from '../engine/enthalpyEngine';
 import { NightRhSafetyStatus } from '../engine/dailyStrategy';
+import {
+  HvacActuatorCalibJson,
+  MASTER_SCHEMA_VERSION,
+  buildHvacActuatorCalibJson,
+  buildHvacStateJson,
+  buildStandardBaselineRow,
+  exportColdStartStandardsCsv,
+  exportMasterDataCsv,
+  extractEnvPatchFromCalibJson,
+  extractEnvPatchFromMasterRecord,
+  parseAndNormalizeMasterCsv,
+} from '../engine/masterSchema';
 
 export interface CycleLogEntry {
   minute: number;
@@ -32,8 +46,11 @@ interface DecisionLogPanelProps {
   input: EnvInput;
   result: SimulationOutput;
   history: CycleLogEntry[];
+  selectedStageId?: string;
+  selectedPeriodId?: string;
   nightRhInterlockReverted?: boolean;
   nightRhSafety?: NightRhSafetyStatus;
+  onApplyMasterPatch?: (patch: Partial<EnvInput>, stageId?: string, periodId?: string) => void;
 }
 
 function ConditionRow({
@@ -96,12 +113,80 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
   input,
   result,
   history,
+  selectedStageId = 'S8',
+  selectedPeriodId = 'P5',
   nightRhInterlockReverted = false,
   nightRhSafety,
+  onApplyMasterPatch,
 }) => {
   const [showDict, setShowDict] = useState(false);
+  const [ioNotice, setIoNotice] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { layer1, layer2, layer3, report, data_dictionary } = result;
   const fullSystemCode = `${report.layer1_code}-${report.layer2_code}-${report.layer3_code}`;
+
+  const triggerDownload = (filename: string, content: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSchemaFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (parsed['calib_module'] === 'hvac_actuator_calib' || parsed['vent_calibration']) {
+          const patch = extractEnvPatchFromCalibJson(parsed as unknown as Partial<HvacActuatorCalibJson>);
+          onApplyMasterPatch?.(patch);
+          setIoNotice(`${file.name} (캘리브레이션 v${String(parsed['schema_version'] ?? MASTER_SCHEMA_VERSION)}) 적용 완료`);
+          return;
+        }
+        const extracted = extractEnvPatchFromMasterRecord(parsed);
+        onApplyMasterPatch?.(extracted.patch, extracted.stageId, extracted.periodId);
+        const aliasMsg =
+          extracted.normalizedAliases.length > 0
+            ? ` · 레거시 정규화 ${extracted.normalizedAliases.slice(0, 3).map((a) => `${a.from}→${a.to}`).join(', ')}`
+            : '';
+        setIoNotice(`${file.name} 반영 완료${aliasMsg}`);
+        return;
+      }
+
+      const csvParsed = parseAndNormalizeMasterCsv(text);
+      if (csvParsed.rows.length === 0) {
+        setIoNotice(`${file.name}: 유효한 데이터 행을 찾지 못했습니다.`);
+        return;
+      }
+      const targetRow =
+        csvParsed.rows.find(
+          (r) =>
+            String(r['stage_id'] ?? '') === selectedStageId &&
+            String(r['period_id'] ?? '') === selectedPeriodId
+        ) ?? csvParsed.rows[0];
+      const extracted = extractEnvPatchFromMasterRecord(targetRow);
+      onApplyMasterPatch?.(extracted.patch, extracted.stageId, extracted.periodId);
+      const aliasList = csvParsed.normalizedAliases
+        .filter((a, idx, arr) => arr.findIndex((x) => x.from === a.from) === idx)
+        .slice(0, 4)
+        .map((a) => `${a.from}→${a.to}`);
+      setIoNotice(
+        `${file.name} (${csvParsed.rows.length}행) 반영 완료` +
+          (aliasList.length > 0 ? ` · 레거시 정규화: ${aliasList.join(', ')}` : '')
+      );
+    } catch {
+      setIoNotice(`${file.name}: CSV/JSON 형식을 해석할 수 없습니다.`);
+    }
+  };
 
   const modeTone =
     layer2.mode_code === 'Mode A'
@@ -474,44 +559,169 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
         </div>
       </div>
 
-      {/* 보고서 통합 Data Dictionary 표준 변수 매핑 */}
+      {/* 마스터 변수코드 v4.8.1 통합 Data Dictionary 및 CSV·JSON 교환 */}
       <div className="border border-slate-200 rounded-md overflow-hidden">
         <button
           type="button"
           onClick={() => setShowDict((v) => !v)}
-          className="w-full bg-slate-50 hover:bg-slate-100 px-3 py-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-700 cursor-pointer"
+          className="w-full bg-slate-50 hover:bg-slate-100 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Database className="w-3.5 h-3.5 text-slate-600" />
-            보고서 표준 Data Dictionary (env_* · ctrl_*)
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <Database className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+            <span className="truncate">
+              마스터 Data Dictionary (v{MASTER_SCHEMA_VERSION} · {data_dictionary.zone_id} · W{data_dictionary.week_no})
+            </span>
           </span>
-          {showDict ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          {showDict ? <ChevronUp className="w-3.5 h-3.5 shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 shrink-0" />}
         </button>
-        {showDict && (
-          <div className="p-2.5 bg-white border-t border-slate-200 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[10px] tabular-nums">
-            <div className="flex justify-between"><span className="text-slate-500">env_enthalpy_in</span><span className="text-slate-900">{data_dictionary.env_enthalpy_in.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_enthalpy_out</span><span className="text-slate-900">{data_dictionary.env_enthalpy_out.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_enthalpy_target</span><span className="text-slate-900">{data_dictionary.env_enthalpy_target.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_enthalpy_diff</span><span className="text-slate-900">{data_dictionary.env_enthalpy_diff >= 0 ? '+' : ''}{data_dictionary.env_enthalpy_diff.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_temp_dry</span><span className="text-slate-900">{data_dictionary.env_temp_dry.toFixed(1)}°C</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_rh</span><span className="text-slate-900">{data_dictionary.env_rh.toFixed(1)}%</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_vpd</span><span className="text-slate-900">{data_dictionary.env_vpd.toFixed(2)} kPa</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_crop_temp</span><span className="text-slate-900">{data_dictionary.env_crop_temp.toFixed(1)}°C</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_dli</span><span className="text-slate-900">{data_dictionary.env_dli.toFixed(2)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_ach</span><span className="text-slate-900">{data_dictionary.env_ach.toFixed(1)} h⁻¹</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_humidity_abs_in</span><span className="text-slate-900">{data_dictionary.env_humidity_abs_in.toFixed(5)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_humidity_abs_out</span><span className="text-slate-900">{data_dictionary.env_humidity_abs_out.toFixed(5)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_humidity_abs_tgt</span><span className="text-slate-900">{data_dictionary.env_humidity_abs_target.toFixed(5)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_pressure_local</span><span className="text-slate-900">{data_dictionary.env_pressure_local.toFixed(2)} hPa</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">env_vapor_pressure_kpa</span><span className="text-slate-900">{data_dictionary.env_vapor_pressure_kpa.toFixed(3)} kPa</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">ctrl_layer1_code</span><span className="text-blue-700 font-bold">{data_dictionary.ctrl_layer1_code}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">ctrl_layer2_code</span><span className="text-blue-700 font-bold">{data_dictionary.ctrl_layer2_code}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">ctrl_layer3_code</span><span className="text-blue-700 font-bold">{data_dictionary.ctrl_layer3_code}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">ctrl_screen1_pos</span><span className="text-slate-900">{data_dictionary.ctrl_screen1_pos.toFixed(1)}%</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">ctrl_screen2_pos</span><span className="text-slate-900">{data_dictionary.ctrl_screen2_pos.toFixed(1)}%</span></div>
-            <div className="flex justify-between col-span-2 pt-1 border-t border-slate-100"><span className="text-slate-500">ctrl_actuator_priority</span><span className="text-slate-900 font-bold">{data_dictionary.ctrl_actuator_priority}순위</span></div>
-          </div>
-        )}
+        {showDict && (() => {
+          const stRow = buildStandardBaselineRow(
+            selectedStageId,
+            selectedPeriodId,
+            data_dictionary.zone_id,
+            data_dictionary.week_no,
+            input.altitude_m
+          );
+          const ddPairs: Array<{ key: string; val: string; stVal: string }> = [
+            { key: 'enthalpy_in', val: data_dictionary.enthalpy_in.toFixed(2), stVal: stRow.st_enthalpy_in.toFixed(2) },
+            { key: 'enthalpy_out', val: data_dictionary.enthalpy_out.toFixed(2), stVal: stRow.st_enthalpy_out.toFixed(2) },
+            { key: 'enthalpy_target', val: data_dictionary.enthalpy_target.toFixed(2), stVal: stRow.st_enthalpy_target.toFixed(2) },
+            {
+              key: 'enthalpy_diff',
+              val: `${data_dictionary.enthalpy_diff >= 0 ? '+' : ''}${data_dictionary.enthalpy_diff.toFixed(2)}`,
+              stVal: stRow.st_enthalpy_diff.toFixed(2),
+            },
+            { key: 'humidity_abs_in', val: data_dictionary.humidity_abs_in.toFixed(5), stVal: stRow.st_humidity_abs_in.toFixed(5) },
+            { key: 'humidity_abs_out', val: data_dictionary.humidity_abs_out.toFixed(5), stVal: stRow.st_humidity_abs_out.toFixed(5) },
+            { key: 't_dry', val: `${data_dictionary.t_dry.toFixed(1)}°C`, stVal: `${stRow.st_t_dry.toFixed(1)}°C` },
+            { key: 't_mean', val: `${data_dictionary.t_mean.toFixed(1)}°C`, stVal: `${stRow.st_t_mean.toFixed(1)}°C` },
+            { key: 't_leaf', val: `${data_dictionary.t_leaf.toFixed(1)}°C`, stVal: `${stRow.st_t_leaf.toFixed(1)}°C` },
+            { key: 'rh_mean', val: `${data_dictionary.rh_mean.toFixed(1)}%`, stVal: `${stRow.st_rh_mean.toFixed(1)}%` },
+            { key: 'vpd_mean', val: `${data_dictionary.vpd_mean.toFixed(2)} kPa`, stVal: `${stRow.st_vpd_mean.toFixed(2)} kPa` },
+            { key: 'vpd_max', val: `${data_dictionary.vpd_max.toFixed(2)} kPa`, stVal: `${stRow.st_vpd_max.toFixed(2)} kPa` },
+            { key: 'vpd_out', val: `${data_dictionary.vpd_out.toFixed(2)} kPa`, stVal: `${stRow.st_vpd_out.toFixed(2)} kPa` },
+            { key: 'cwsi', val: data_dictionary.cwsi.toFixed(3), stVal: stRow.st_cwsi.toFixed(3) },
+            { key: 'dew_point', val: `${data_dictionary.dew_point.toFixed(2)}°C`, stVal: `${stRow.st_dew_point.toFixed(2)}°C` },
+            { key: 'dew_margin', val: `${data_dictionary.dew_margin.toFixed(2)}°C`, stVal: `${stRow.st_dew_margin.toFixed(2)}°C` },
+            { key: 'condensation_risk', val: String(data_dictionary.condensation_risk), stVal: String(stRow.st_condensation_risk) },
+            { key: 'dli_daily', val: data_dictionary.dli_daily.toFixed(2), stVal: stRow.st_dli_daily.toFixed(2) },
+            { key: 'co2_in', val: `${data_dictionary.co2_in} ppm`, stVal: `${stRow.st_co2_in} ppm` },
+            { key: 'solar_rad_out', val: `${data_dictionary.solar_rad_out.toFixed(0)} W`, stVal: `${stRow.st_solar_rad_out.toFixed(0)} W` },
+            { key: 'layer1_code', val: data_dictionary.layer1_code, stVal: stRow.st_layer1_code },
+            { key: 'layer2_code', val: data_dictionary.layer2_code, stVal: stRow.st_layer2_code },
+            { key: 'layer3_code', val: data_dictionary.layer3_code, stVal: stRow.st_layer3_code },
+            { key: 'screen1_pos', val: `${data_dictionary.screen1_pos.toFixed(1)}%`, stVal: `${stRow.st_screen1_pos.toFixed(1)}%` },
+            { key: 'screen2_pos', val: `${data_dictionary.screen2_pos.toFixed(1)}%`, stVal: `${stRow.st_screen2_pos.toFixed(1)}%` },
+            { key: 'vent_base_pct', val: `${data_dictionary.vent_base_pct.toFixed(1)}%`, stVal: `${stRow.st_vent_base_pct.toFixed(1)}%` },
+            { key: 'vent_target_pct', val: `${data_dictionary.vent_target_pct.toFixed(1)}%`, stVal: `${stRow.st_vent_target_pct.toFixed(1)}%` },
+            { key: 'vent_target_angle', val: `${data_dictionary.vent_target_angle.toFixed(1)}°`, stVal: `${stRow.st_vent_target_angle.toFixed(1)}°` },
+            { key: 'vent_leeward_pos', val: `${data_dictionary.vent_leeward_pos.toFixed(1)}%`, stVal: `${stRow.st_vent_leeward_pos.toFixed(1)}%` },
+            { key: 'vent_windward_pos', val: `${data_dictionary.vent_windward_pos.toFixed(1)}%`, stVal: `${stRow.st_vent_windward_pos.toFixed(1)}%` },
+            { key: 'p_band_h', val: `${data_dictionary.p_band_h.toFixed(1)}`, stVal: `${stRow.st_p_band_h.toFixed(1)}` },
+            { key: 'vent_max_angle', val: `${data_dictionary.vent_max_angle.toFixed(0)}°`, stVal: `${stRow.st_vent_max_angle.toFixed(0)}°` },
+            { key: 'pai_score', val: `${data_dictionary.pai_score.toFixed(1)}%`, stVal: `${stRow.st_pai_score.toFixed(1)}%` },
+            { key: 'pai_temp_fit', val: `${data_dictionary.pai_temp_fit.toFixed(0)}%`, stVal: `${stRow.st_pai_temp_fit.toFixed(0)}%` },
+            { key: 'pai_rh_fit', val: `${data_dictionary.pai_rh_fit.toFixed(0)}%`, stVal: `${stRow.st_pai_rh_fit.toFixed(0)}%` },
+            { key: 'pai_vpd_fit', val: `${data_dictionary.pai_vpd_fit.toFixed(0)}%`, stVal: `${stRow.st_pai_vpd_fit.toFixed(0)}%` },
+            { key: 'pvi_score', val: `${data_dictionary.pvi_score.toFixed(1)}%`, stVal: `${stRow.st_pvi_score.toFixed(1)}%` },
+            { key: 'high_temp_hours_10d', val: `${data_dictionary.high_temp_hours_10d.toFixed(1)}h`, stVal: `${stRow.st_high_temp_hours_10d.toFixed(1)}h` },
+            { key: 'tr_index', val: data_dictionary.tr_index.toFixed(3), stVal: stRow.st_tr_index.toFixed(3) },
+            { key: 'cum_pn_8w', val: data_dictionary.cum_pn_8w.toFixed(1), stVal: stRow.st_cum_pn_8w.toFixed(1) },
+          ];
+
+          return (
+            <div className="p-2.5 bg-white border-t border-slate-200 space-y-2.5">
+              {/* CSV · JSON 교환 입출력 바 */}
+              <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const stateJson = buildHvacStateJson(input, result, selectedStageId, selectedPeriodId);
+                    triggerDownload('hvac_state.json', JSON.stringify(stateJson, null, 2), 'application/json');
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" />
+                  hvac_state.json
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const calibJson = buildHvacActuatorCalibJson(input, data_dictionary.timestamp);
+                    triggerDownload('hvac_actuator_calib.json', JSON.stringify(calibJson, null, 2), 'application/json');
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" />
+                  hvac_actuator_calib.json
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const csv = exportColdStartStandardsCsv(data_dictionary.zone_id, input.altitude_m);
+                    triggerDownload('cold_start_standards.csv', csv, 'text/csv;charset=utf-8');
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" />
+                  cold_start_standards.csv
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const csv = exportMasterDataCsv(input, result, selectedStageId, selectedPeriodId);
+                    triggerDownload(
+                      `hvac_master_${data_dictionary.zone_id}_W${data_dictionary.week_no}.csv`,
+                      csv,
+                      'text/csv;charset=utf-8'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-slate-700 bg-slate-50 border border-slate-300 rounded hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3 h-3" />
+                  데이터 CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                >
+                  <Upload className="w-3 h-3" />
+                  CSV/JSON 불러오기
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv,.json"
+                  onChange={handleImportSchemaFile}
+                  className="hidden"
+                />
+              </div>
+
+              {ioNotice && (
+                <div className="text-[10.5px] font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded px-2 py-1 break-words">
+                  {ioNotice}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-1 font-mono text-[10px] tabular-nums max-h-60 overflow-y-auto pr-1">
+                {ddPairs.map((item) => (
+                  <div key={item.key} className="flex items-center justify-between gap-1 border-b border-slate-100 py-0.5">
+                    <span className="text-slate-500 truncate" title={`${item.key} / st_${item.key}`}>
+                      {item.key}
+                    </span>
+                    <span className="text-slate-900 whitespace-nowrap">
+                      {item.val}{' '}
+                      <span className="text-slate-400 text-[9.5px]" title={`st_${item.key}`}>
+                        (st {item.stVal})
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </section>
   );

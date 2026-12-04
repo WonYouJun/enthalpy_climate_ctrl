@@ -73,6 +73,14 @@ export interface EnvInput {
   allow_mechanical_cooling?: boolean;
   /** UI 수동 해제 연동: 일사 급증 스파이크(S)가 재배사에 의해 수동 해제된 경우 true */
   rad_spike_released?: boolean;
+  /** [v4.8.1 공통 조인 키] 온실 구역 ID (기본 'Z-TX-01') */
+  zone_id?: string;
+  /** [v4.8.1 공통 조인 키] 재배 주차 (1~52) */
+  week_no?: number;
+  /** [v4.8.1 통일 지표] T/R 지수 (구 tr_ratio 대체) */
+  tr_index?: number;
+  /** [v4.8.1 통일 지표] 8주 순광합성 적산 (mol CO2/m² 또는 g/m², 구 cum_p_n_8w 대체) */
+  cum_pn_8w?: number;
 }
 
 export interface Stage9SPreset {
@@ -431,34 +439,88 @@ function roundTo(val: number, decimals: number): number {
   return Math.round(val * f) / f;
 }
 
+/**
+ * 작물 수분 스트레스 지수 CWSI (0.000 ~ 1.000)
+ * - Idso 경험 기반: (t_leaf - t_dry)와 VPD(kPa) 관계로부터 산출
+ */
+export function calcCwsi(tDryC: number, tLeafC: number, vpdKpa: number): number {
+  const dt = tLeafC - tDryC;
+  const dtLower = -0.35 - 1.15 * Math.min(2.5, Math.max(0.0, vpdKpa));
+  const dtUpper = 1.5;
+  const raw = (dt - dtLower) / Math.max(0.5, dtUpper - dtLower);
+  return roundTo(Math.max(0.0, Math.min(1.0, raw)), 3);
+}
+
 // ============================================================================
 // 2. 보고서 Layer 1 (AC-01~AC-14) / Layer 2 (P1~P4) / Layer 3 (N,R,W,L,S)
-//    및 통합 데이터 딕셔너리(Data Dictionary) 인터페이스
+//    및 v4.8.1 통합 마스터 변수코드 딕셔너리(ReportDataDictionary)
 // ============================================================================
 
+export const MASTER_SCHEMA_VERSION = '4.8.1' as const;
+
 export interface ReportDataDictionary {
-  env_enthalpy_in: number;
-  env_enthalpy_out: number;
-  env_enthalpy_target: number;
+  schema_version: typeof MASTER_SCHEMA_VERSION;
+  zone_id: string;
+  week_no: number;
+  timestamp: string;
+  date: string;
+  enthalpy_in: number;
+  enthalpy_out: number;
+  enthalpy_target: number;
   /** 보고서 기준 엔탈피 편차 = h_in - h_target (양수: 배출 필요, 음수: 가온/가습 필요; delta_h = h_target - h_in과 부호 반대) */
-  env_enthalpy_diff: number;
-  env_temp_dry: number;
-  env_rh: number;
-  env_vpd: number;
-  env_crop_temp: number;
-  env_dli: number;
-  env_ach: number;
-  env_humidity_abs_in: number;
-  env_humidity_abs_out: number;
-  env_humidity_abs_target: number;
-  env_pressure_local: number;
-  env_vapor_pressure_kpa: number;
-  ctrl_layer1_code: string;
-  ctrl_layer2_code: 'P1' | 'P2' | 'P3' | 'P4';
-  ctrl_layer3_code: string;
-  ctrl_screen1_pos: number;
-  ctrl_screen2_pos: number;
-  ctrl_actuator_priority: number;
+  enthalpy_diff: number;
+  humidity_abs_in: number;
+  humidity_abs_out: number;
+  humidity_abs_target: number;
+  vpd_mean: number;
+  vpd_max: number;
+  vpd_out: number;
+  t_mean: number;
+  t_dry: number;
+  t_leaf: number;
+  cwsi: number;
+  dli_daily: number;
+  rh_mean: number;
+  co2_in: number;
+  solar_rad_out: number;
+  layer1_code: string;
+  layer2_code: 'P1' | 'P2' | 'P3' | 'P4';
+  layer3_code: string;
+  screen1_pos: number;
+  screen2_pos: number;
+  vent_base_pct: number;
+  vent_target_pct: number;
+  vent_target_angle: number;
+  vent_leeward_pos: number;
+  vent_windward_pos: number;
+  p_band_h: number;
+  vent_max_angle: number;
+  pai_score: number;
+  pai_temp_fit: number;
+  pai_rh_fit: number;
+  pai_vpd_fit: number;
+  pvi_score: number;
+  high_temp_hours_10d: number;
+  dew_point: number;
+  dew_margin: number;
+  condensation_risk: boolean;
+  tr_index: number;
+  cum_pn_8w: number;
+  pressure_local: number;
+  vapor_pressure_kpa: number;
+  ach: number;
+  actuator_priority: number;
+}
+
+export interface SimulateStepContext {
+  zoneId?: string;
+  weekNo?: number;
+  timestamp?: string;
+  stageId?: string;
+  tMeanC?: number;
+  vpdMaxKpa?: number;
+  pviScore?: number;
+  highTempHours10d?: number;
 }
 
 export interface ReportMappingResult {
@@ -668,8 +730,11 @@ function resolveReportLayer3(inp: EnvInput): { code: string; label: string } {
 // 3. 통합 1스텝 시뮬레이션 실행 함수 (simulateStep)
 // ============================================================================
 
-export function simulateStep(inp: EnvInput): SimulationOutput {
-  // [1단계] 고도 보정 국소 대기압 (텍사스 실리 약 36m -> ~1008.93 hPa)
+export function simulateStep(
+  inp: EnvInput,
+  context?: SimulateStepContext
+): SimulationOutput {
+  // [1단계] 고도 보정 국소 대기압 (약 36m -> ~1008.93 hPa)
   const pLocal = calcLocalPressureHpa(inp.altitude_m);
 
   // Layer 1: 습공기 물성 및 현열·잠열 에너지 진단
@@ -1003,28 +1068,106 @@ export function simulateStep(inp: EnvInput): SimulationOutput {
     advisory_message: advisoryMessage,
   };
 
+  const paiResult = calcPollinationActivityIndex(
+    inp.t_in,
+    inp.rh_in,
+    inProps.vpd_kpa,
+    inp.is_night
+  );
+  const tMeanEst =
+    context?.tMeanC !== undefined
+      ? roundTo(context.tMeanC, 1)
+      : roundTo(inp.t_in - (inp.is_night ? -1.5 : 2.0), 1);
+  const tNightEst = inp.is_night ? inp.t_in : roundTo(Math.max(15.0, inp.t_target - 5.5), 1);
+  const highTempHours10d =
+    context?.highTempHours10d !== undefined
+      ? roundTo(context.highTempHours10d, 1)
+      : !inp.is_night && inp.t_in > 32.0
+        ? roundTo(Math.min(6.0, 1.0 + (inp.t_in - 32.0) * 1.4), 1)
+        : 0.0;
+  const pviResult = calcPollenViabilityIndex({
+    t24AvgC: tMeanEst,
+    tNightMinC: tNightEst,
+    peakOver32Hours: highTempHours10d,
+  });
+  const pviScore =
+    context?.pviScore !== undefined ? roundTo(context.pviScore, 1) : pviResult.score;
+
+  const vpdMaxEst =
+    context?.vpdMaxKpa !== undefined
+      ? roundTo(Math.max(inProps.vpd_kpa, context.vpdMaxKpa), 2)
+      : roundTo(Math.max(inProps.vpd_kpa, inp.vpd_target + 0.15), 2);
+  const cwsiVal = calcCwsi(inp.t_in, tLeaf, inProps.vpd_kpa);
+
+  const stageFactorForTr = STAGE_LSP_FACTORS[context?.stageId ?? 'S8'] ?? 1.0;
+  const trIndexVal =
+    inp.tr_index !== undefined
+      ? roundTo(inp.tr_index, 3)
+      : roundTo(
+          Math.max(0.55, Math.min(1.45, 0.96 * stageFactorForTr + (inProps.vpd_kpa - 1.0) * 0.08)),
+          3
+        );
+  const cumPn8wVal =
+    inp.cum_pn_8w !== undefined
+      ? roundTo(inp.cum_pn_8w, 1)
+      : roundTo(envDli * 1.85 * 56 * (0.9 + Math.min(0.25, Math.max(-0.15, (inp.co2_in - 400) / 1600))), 1);
+
+  const nowIso = context?.timestamp ?? new Date().toISOString();
+  const dateStr = nowIso.slice(0, 10);
+  const zoneId = context?.zoneId ?? inp.zone_id ?? 'Z-TX-01';
+  const weekNo = context?.weekNo ?? inp.week_no ?? 14;
+
   const dataDictionary: ReportDataDictionary = {
-    env_enthalpy_in: roundTo(hIn.total, 2),
-    env_enthalpy_out: roundTo(hOut.total, 2),
-    env_enthalpy_target: roundTo(hTarget.total, 2),
-    env_enthalpy_diff: roundTo(enthalpyDiffReport, 2),
-    env_temp_dry: roundTo(inp.t_in, 2),
-    env_rh: roundTo(inp.rh_in, 1),
-    env_vpd: roundTo(inProps.vpd_kpa, 2),
-    env_crop_temp: roundTo(tLeaf, 2),
-    env_dli: envDli,
-    env_ach: ach,
-    env_humidity_abs_in: roundTo(inProps.x, 5),
-    env_humidity_abs_out: roundTo(outProps.x, 5),
-    env_humidity_abs_target: roundTo(targetProps.x, 5),
-    env_pressure_local: roundTo(pLocal, 2),
-    env_vapor_pressure_kpa: eInKpa,
-    ctrl_layer1_code: rLayer1.code,
-    ctrl_layer2_code: rLayer2.code,
-    ctrl_layer3_code: rLayer3.code,
-    ctrl_screen1_pos: screen1Pct,
-    ctrl_screen2_pos: screen2Pct,
-    ctrl_actuator_priority: actuatorPriority,
+    schema_version: MASTER_SCHEMA_VERSION,
+    zone_id: zoneId,
+    week_no: weekNo,
+    timestamp: nowIso,
+    date: dateStr,
+    enthalpy_in: roundTo(hIn.total, 2),
+    enthalpy_out: roundTo(hOut.total, 2),
+    enthalpy_target: roundTo(hTarget.total, 2),
+    enthalpy_diff: roundTo(enthalpyDiffReport, 2),
+    humidity_abs_in: roundTo(inProps.x, 5),
+    humidity_abs_out: roundTo(outProps.x, 5),
+    humidity_abs_target: roundTo(targetProps.x, 5),
+    vpd_mean: roundTo(inProps.vpd_kpa, 2),
+    vpd_max: vpdMaxEst,
+    vpd_out: roundTo(outProps.vpd_kpa, 2),
+    t_mean: tMeanEst,
+    t_dry: roundTo(inp.t_in, 2),
+    t_leaf: roundTo(tLeaf, 2),
+    cwsi: cwsiVal,
+    dli_daily: envDli,
+    rh_mean: roundTo(inp.rh_in, 1),
+    co2_in: Math.round(inp.co2_in > 0 ? inp.co2_in : 400),
+    solar_rad_out: roundTo(inp.rad, 1),
+    layer1_code: rLayer1.code,
+    layer2_code: rLayer2.code,
+    layer3_code: rLayer3.code,
+    screen1_pos: screen1Pct,
+    screen2_pos: screen2Pct,
+    vent_base_pct: roundTo(ventBasePct, 1),
+    vent_target_pct: finalVentPct,
+    vent_target_angle: ventTargetAngle,
+    vent_leeward_pos: ventLeewardPos,
+    vent_windward_pos: ventWindwardPos,
+    p_band_h: roundTo(inp.p_band_h, 1),
+    vent_max_angle: roundTo(inp.vent_max_angle, 1),
+    pai_score: paiResult.score,
+    pai_temp_fit: paiResult.tempScore,
+    pai_rh_fit: paiResult.rhScore,
+    pai_vpd_fit: paiResult.vpdScore,
+    pvi_score: pviScore,
+    high_temp_hours_10d: highTempHours10d,
+    dew_point: roundTo(inProps.t_dew, 2),
+    dew_margin: roundTo(dewMarginC, 2),
+    condensation_risk: condensationRisk,
+    tr_index: trIndexVal,
+    cum_pn_8w: cumPn8wVal,
+    pressure_local: roundTo(pLocal, 2),
+    vapor_pressure_kpa: eInKpa,
+    ach,
+    actuator_priority: actuatorPriority,
   };
 
   return {

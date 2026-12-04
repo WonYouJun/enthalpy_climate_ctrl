@@ -255,6 +255,46 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
               ))}
             </select>
           </div>
+
+          {/* v4.8.1 공통 조인 키: zone_id · week_no */}
+          <div className="flex items-end gap-2">
+            <div className="flex flex-col gap-0.5">
+              <label htmlFor="zone-id-select" className="text-[11px] text-slate-500">
+                구역 <span className="font-mono">zone_id</span>
+              </label>
+              <select
+                id="zone-id-select"
+                value={input.zone_id ?? 'Z-TX-01'}
+                onChange={(e) => onChangeInput({ zone_id: e.target.value })}
+                className="font-mono text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-md px-2 py-1.5 focus:outline-none focus:border-blue-600"
+              >
+                <option value="Z-TX-01">Z-TX-01 (동1)</option>
+                <option value="Z-TX-02">Z-TX-02 (동2)</option>
+                <option value="Z-TX-03">Z-TX-03 (동3)</option>
+                <option value="Z-TX-04">Z-TX-04 (육묘)</option>
+              </select>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <label htmlFor="week-no-input" className="text-[11px] text-slate-500">
+                주차 <span className="font-mono">week_no</span>
+              </label>
+              <input
+                id="week-no-input"
+                type="number"
+                min={1}
+                max={52}
+                step={1}
+                value={input.week_no ?? 14}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (!Number.isNaN(v)) {
+                    onChangeInput({ week_no: Math.max(1, Math.min(52, v)) });
+                  }
+                }}
+                className="w-14 text-right font-mono text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-md px-2 py-1.5 focus:outline-none focus:border-blue-600 tabular-nums"
+              />
+            </div>
+          </div>
         </div>
 
         {/* 우측: 1분 주기 시뮬레이션 실행 버튼 그룹 */}
@@ -303,7 +343,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
           <span>{currentPeriod.label} ({currentPeriod.timeRange})</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono text-slate-700">
-            목표 {input.t_target.toFixed(1)}°C / VPD {input.vpd_target.toFixed(2)} kPa / LSP {input.dynamic_lsp} μmol
+            {input.zone_id ?? 'Z-TX-01'} / W{input.week_no ?? 14} / 목표 {input.t_target.toFixed(1)}°C / VPD {input.vpd_target.toFixed(2)} kPa / LSP {input.dynamic_lsp} μmol
           </span>
         </div>
         <button

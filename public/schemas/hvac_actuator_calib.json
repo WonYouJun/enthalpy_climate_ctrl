@@ -1,0 +1,32 @@
+{
+  "schema_version": "4.8.1",
+  "calib_module": "hvac_actuator_calib",
+  "zone_id": "Z-TX-01",
+  "updated_at": "2026-12-04T05:24:16.235Z",
+  "site_calibration": {
+    "altitude_m": 36
+  },
+  "vent_calibration": {
+    "p_band_h": 10,
+    "vent_max_angle": 40,
+    "max_vent_step_pct": 10,
+    "high_wind_threshold_ms": 15,
+    "high_wind_vent_cap_pct": 15,
+    "leeward_windward_ratio": 0.25,
+    "high_wind_windward_ratio": 0.35,
+    "mode_a_min_vent_pct": 10,
+    "mode_a_micro_dehum_min_pct": 1
+  },
+  "screen_calibration": {
+    "screen1_shade_rad_threshold": 700,
+    "screen1_shade_pos_pct": 45,
+    "screen1_night_insulation_pos_pct": 100,
+    "screen2_night_pos_pct": 100,
+    "screen2_micro_gap_pos_pct": 98.5,
+    "screen_wind_tension_pos_pct": 15
+  },
+  "safety_and_policy": {
+    "dew_margin_threshold_c": 1.5,
+    "allow_mechanical_cooling": false
+  }
+}
