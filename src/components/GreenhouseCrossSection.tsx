@@ -348,33 +348,43 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
           </g>
 
           {/* 기계식 히트펌프 (우측 벽면 실내기) */}
-          <g>
-            <rect
-              x="356"
-              y="222"
-              width="28"
-              height="48"
-              rx="2"
-              fill={layer2.heat_pump_on ? '#dbeafe' : '#f1f5f9'}
-              stroke={layer2.heat_pump_on ? '#2563eb' : '#64748b'}
-              strokeWidth="1.5"
-            />
-            <text x="370" y="242" textAnchor="middle" className="font-mono text-[8px] font-bold" fill="#1e293b">
-              HP
-            </text>
-            <text
-              x="370"
-              y="255"
-              textAnchor="middle"
-              className="font-mono text-[8px] font-bold"
-              fill={layer2.heat_pump_on ? '#2563eb' : '#64748b'}
-            >
-              {layer2.heat_pump_on ? 'ON' : 'OFF'}
-            </text>
-            {layer2.heat_pump_on && (
-              <path d="M 354 246 L 330 246" stroke="#2563eb" strokeWidth="2" strokeDasharray="3 2" />
-            )}
-          </g>
+          {(() => {
+            const hpHeating =
+              layer2.heat_pump_on &&
+              (layer2.heat_pump_mode === 'HEATING' || layer2.heat_pump_mode === 'HEATING_DEHUMIDIFY');
+            const hpFill = !layer2.heat_pump_on ? '#f1f5f9' : hpHeating ? '#ffedd5' : '#dbeafe';
+            const hpStroke = !layer2.heat_pump_on ? '#64748b' : hpHeating ? '#ea580c' : '#2563eb';
+            const hpText = !layer2.heat_pump_on ? '#64748b' : hpHeating ? '#c2410c' : '#2563eb';
+            return (
+              <g>
+                <rect
+                  x="356"
+                  y="222"
+                  width="28"
+                  height="48"
+                  rx="2"
+                  fill={hpFill}
+                  stroke={hpStroke}
+                  strokeWidth="1.5"
+                />
+                <text x="370" y="242" textAnchor="middle" className="font-mono text-[8px] font-bold" fill="#1e293b">
+                  HP
+                </text>
+                <text
+                  x="370"
+                  y="255"
+                  textAnchor="middle"
+                  className="font-mono text-[8px] font-bold"
+                  fill={hpText}
+                >
+                  {layer2.heat_pump_on ? (hpHeating ? 'HEAT' : 'ON') : 'OFF'}
+                </text>
+                {layer2.heat_pump_on && (
+                  <path d="M 354 246 L 330 246" stroke={hpStroke} strokeWidth="2" strokeDasharray="3 2" />
+                )}
+              </g>
+            );
+          })()}
 
           {/* 순환 팬 (좌측 상부 공기 교반) */}
           <g>
@@ -503,12 +513,22 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
         <div
           className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
             layer2.heat_pump_on
-              ? 'bg-blue-50 border-blue-200 text-blue-900'
+              ? layer2.heat_pump_mode === 'HEATING' || layer2.heat_pump_mode === 'HEATING_DEHUMIDIFY'
+                ? 'bg-orange-50 border-orange-200 text-orange-900'
+                : 'bg-blue-50 border-blue-200 text-blue-900'
               : 'bg-slate-50 border-slate-200 text-slate-500'
           }`}
         >
           <span className="font-medium">히트펌프</span>
-          <span className="font-mono font-bold">{layer2.heat_pump_on ? 'ON' : 'OFF'}</span>
+          <span className="font-mono font-bold">
+            {!layer2.heat_pump_on
+              ? 'OFF'
+              : layer2.heat_pump_mode === 'HEATING'
+                ? 'ON(난방)'
+                : layer2.heat_pump_mode === 'HEATING_DEHUMIDIFY'
+                  ? 'ON(난방·제습)'
+                  : 'ON'}
+          </span>
         </div>
         <div
           className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
@@ -560,6 +580,12 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
         </span>{' '}
         {report.circulation_fan_reason}
       </div>
+      {report.interlock_control_note && (
+        <div className="text-[11px] rounded px-2.5 py-1.5 border bg-indigo-50/80 border-indigo-200 text-indigo-950 break-keep">
+          <span className="font-semibold">인터락 연동 로그:</span>{' '}
+          {report.interlock_control_note}
+        </div>
+      )}
     </section>
   );
 };

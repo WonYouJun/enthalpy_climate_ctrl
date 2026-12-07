@@ -232,12 +232,12 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
           <div className="text-[11px] text-rose-800 space-y-0.5 pl-5">
             {input.is_raining && (
               <div>
-                • 강우(R) 최우선 가드 → 천창 개도 상한 0.0% 긴급 전폐(Rate Limit 무시 즉시 폐쇄 · 난방/제습 설비 구동은 독립 유지)
+                • 강우(R) 최우선 가드 → 천창 개도 상한 0.0% 긴급 전폐(자연환기 분리 · 히트펌프/온수난방·스크린2 인터락 능동 제어 전환)
               </div>
             )}
             {layer1.high_wind && (
               <div>
-                • 강풍(W, {input.wind_speed.toFixed(1)} m/s ≥ 15 m/s) → 천창 상한 {layer3.vent_safety_cap_pct.toFixed(0)}% 제한 및 스크린 진동 방지 텐션(15%)·보온 유지
+                • 강풍(W, {input.wind_speed.toFixed(1)} m/s ≥ 15 m/s) → 천창 상한 {layer3.vent_safety_cap_pct.toFixed(0)}% 제한 및 스크린 진동 방지 텐션(15%)·능동 설비 연동
               </div>
             )}
             {layer1.condensation_risk && (
@@ -331,16 +331,31 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
           <div
             className={`border rounded p-2 text-xs ${
               layer2.heat_pump_on
-                ? 'bg-blue-50 border-blue-300 text-blue-900'
+                ? layer2.heat_pump_mode === 'HEATING' || layer2.heat_pump_mode === 'HEATING_DEHUMIDIFY'
+                  ? 'bg-orange-50 border-orange-300 text-orange-900'
+                  : 'bg-blue-50 border-blue-300 text-blue-900'
                 : 'bg-slate-50 border-slate-200 text-slate-500'
             }`}
           >
             <div className="flex items-center justify-between">
               <span className="text-[11px]">히트펌프</span>
-              <Snowflake className="w-3.5 h-3.5" />
+              {layer2.heat_pump_on &&
+              (layer2.heat_pump_mode === 'HEATING' || layer2.heat_pump_mode === 'HEATING_DEHUMIDIFY') ? (
+                <Flame className="w-3.5 h-3.5" />
+              ) : (
+                <Snowflake className="w-3.5 h-3.5" />
+              )}
             </div>
             <div className="font-mono font-bold mt-0.5">
-              {layer2.heat_pump_on ? 'ON (가동)' : 'OFF'}
+              {!layer2.heat_pump_on
+                ? 'OFF'
+                : layer2.heat_pump_mode === 'HEATING'
+                  ? 'ON (난방)'
+                  : layer2.heat_pump_mode === 'HEATING_DEHUMIDIFY'
+                    ? 'ON (난방·제습)'
+                    : layer2.heat_pump_mode === 'DEHUMIDIFY'
+                      ? 'ON (제습)'
+                      : 'ON (냉각/제습)'}
             </div>
           </div>
 
@@ -419,6 +434,16 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
             {report.circulation_fan_reason}
           </span>
         </div>
+
+        {report.interlock_control_note && (
+          <div className="text-[11px] rounded px-2.5 py-1.5 border bg-indigo-50/80 border-indigo-200 text-indigo-950 flex items-start gap-1.5 break-keep">
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 text-indigo-600 shrink-0" />
+            <span>
+              <strong className="font-semibold">천창 인터락 능동 제어:</strong>{' '}
+              {report.interlock_control_note}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Layer 3: 스크린 1·2 및 천창 개도율 산출 Trace */}
