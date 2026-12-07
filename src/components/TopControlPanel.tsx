@@ -988,9 +988,11 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
               className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 text-[11px] ${
                 coolingStage === 'STAGE2_HEATPUMP_AND_FOG'
                   ? 'bg-blue-50/80 border-blue-200 text-blue-950'
-                  : coolingStage === 'STAGE1_FOG_PRIORITY' || coolingStage === 'STAGE1_HYSTERESIS_HOLD'
-                    ? 'bg-cyan-50/80 border-cyan-200 text-cyan-950'
-                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                  : coolingStage === 'FREE_COOLING'
+                    ? 'bg-emerald-50/80 border-emerald-200 text-emerald-950'
+                    : coolingStage === 'STAGE1_FOG_PRIORITY' || coolingStage === 'STAGE1_HYSTERESIS_HOLD'
+                      ? 'bg-cyan-50/80 border-cyan-200 text-cyan-950'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
               }`}
             >
               <div className="flex items-center justify-between gap-1">

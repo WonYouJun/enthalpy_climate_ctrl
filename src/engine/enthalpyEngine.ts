@@ -373,6 +373,40 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
     },
   },
   {
+    id: 'roof_vent_100_test',
+    name: '천창 100% 개방 테스트 (고온·대환기)',
+    subtitle: 't_in 31.0°C · t_out 24.0°C · 풍속 3.0 m/s · 강우 0 mm · 15%→100%(40°) 단계 개방',
+    stageId: 'S8',
+    periodId: 'P5',
+    input: {
+      t_in: 31.0,
+      rh_in: 75.0,
+      t_out: 24.0,
+      rh_out: 55.0,
+      rad: 780.0,
+      wind_speed: 3.0,
+      is_raining: false,
+      rainfall_mm: 0.0,
+      t_target: 25.0,
+      vpd_target: 1.0,
+      t_leaf: 30.0,
+      ppfd: 1350,
+      dynamic_lsp: 1200.0,
+      is_night: false,
+      latent_excess: false,
+      hvac_cooling_active: false,
+      altitude_m: 36.0,
+      prev_vent_pct: 15.0,
+      max_vent_step_pct: 10.0,
+      leeward_wind: false,
+      rad_spike: false,
+      co2_in: 650,
+      p_band_h: 10.0,
+      vent_max_angle: 40.0,
+      allow_mechanical_cooling: false,
+    },
+  },
+  {
     id: 'muggy_hvac',
     name: '극한 고온다습 Muggy 공조 (Mode B / AC-02)',
     subtitle: 'h_out >= h_in · 천창 0~5% 억제 + 히트펌프 냉방·응축 제습',
@@ -768,6 +802,7 @@ export type LightTargetStatus =
 
 export type CoolingStageStatus =
   | 'IDLE'
+  | 'FREE_COOLING'
   | 'DEHUM_ONLY'
   | 'STAGE1_FOG_PRIORITY'
   | 'STAGE1_HYSTERESIS_HOLD'
@@ -1271,13 +1306,23 @@ export function simulateStep(
   const stage2CoolingHysteresisHold = Boolean(
     inp.cooling_stage_off_latch && deltaT > deltaTFog && deltaT < coolingReengageDeltaT
   );
-  const stage2HeatPumpCooling =
-    needTempCooling && deltaT > deltaTFog && !stage2CoolingHysteresisHold;
-
   const hvacForcedActive =
     context?.hvacManualForced !== undefined
       ? Boolean(context.hvacManualForced)
       : Boolean(inp.hvac_cooling_active);
+  const freeCoolingSufficient =
+    needTempCooling &&
+    !ventInterlocked &&
+    enthalpyFavorable &&
+    canDehumidify &&
+    inp.t_out <= inp.t_target &&
+    !hvacForcedActive;
+  const stage2HeatPumpCooling =
+    needTempCooling &&
+    !freeCoolingSufficient &&
+    deltaT > deltaTFog &&
+    !stage2CoolingHysteresisHold;
+
   const mechCoolAllowed = Boolean(hvacForcedActive || inp.allow_mechanical_cooling);
 
   // 고압 포그(fog_active): 야간·결로·강우 시 무조건 차단 + 상대습도 상한/잠열 초과 시 과습 방지 제한
@@ -1322,7 +1367,11 @@ export function simulateStep(
   let coolingStageLabel = needHeating ? '난방·보온 구간' : '목표 균형 대기';
   let coolingStageReason = `ΔT ${deltaT >= 0 ? '+' : ''}${deltaT.toFixed(1)}°C (ΔT_fog 기준 ${deltaTFog.toFixed(1)}°C) · 냉각 비활성`;
 
-  if (needTempCooling && stage2HeatPumpCooling) {
+  if (freeCoolingSufficient) {
+    coolingStage = 'FREE_COOLING';
+    coolingStageLabel = '자연환기 Free Cooling (히트펌프 OFF)';
+    coolingStageReason = `외기 온도(t_out ${inp.t_out.toFixed(1)}°C ≤ 목표 ${inp.t_target.toFixed(1)}°C) · 엔탈피 유리(h_out < h_in) → 히트펌프 OFF, 천창 대환기 우선 제어 (현재 ΔT +${deltaT.toFixed(1)}°C · ΔT_fog ${deltaTFog.toFixed(1)}°C)`;
+  } else if (needTempCooling && stage2HeatPumpCooling) {
     coolingStage = 'STAGE2_HEATPUMP_AND_FOG';
     coolingStageLabel = '2단계: 히트펌프 병행 냉각';
     const fogTag = fogActive
@@ -1601,7 +1650,7 @@ export function simulateStep(
   }
 
   // 천창 개도율 산출 (현열/잠열 요구 개도율 합성 -> 최우선 인터락/안전 상한 -> 변화율 제한)
-  const sensibleReqPct = canCoolByTemp ? Math.max(0.0, Math.min(100.0, (inp.t_in - inp.t_target) * 20.0)) : 0.0;
+  const sensibleReqPct = canCoolByTemp ? Math.max(0.0, Math.min(100.0, (inp.t_in - inp.t_target) * 40.0)) : 0.0;
   let latentReqPct = canDehumidify
     ? Math.max(0.0, Math.min(100.0, Math.max(0.0, (inProps.x - targetProps.x) * 10000.0)))
     : 0.0;

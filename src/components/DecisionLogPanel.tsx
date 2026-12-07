@@ -424,10 +424,12 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
           className={`text-[11px] rounded px-2.5 py-2 border space-y-1 break-keep ${
             report.cooling_stage === 'STAGE2_HEATPUMP_AND_FOG'
               ? 'bg-blue-50/75 border-blue-200 text-blue-950'
-              : report.cooling_stage === 'STAGE1_FOG_PRIORITY' ||
-                  report.cooling_stage === 'STAGE1_HYSTERESIS_HOLD'
-                ? 'bg-cyan-50/75 border-cyan-200 text-cyan-950'
-                : 'bg-slate-50 border-slate-200 text-slate-700'
+              : report.cooling_stage === 'FREE_COOLING'
+                ? 'bg-emerald-50/75 border-emerald-200 text-emerald-950'
+                : report.cooling_stage === 'STAGE1_FOG_PRIORITY' ||
+                    report.cooling_stage === 'STAGE1_HYSTERESIS_HOLD'
+                  ? 'bg-cyan-50/75 border-cyan-200 text-cyan-950'
+                  : 'bg-slate-50 border-slate-200 text-slate-700'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
