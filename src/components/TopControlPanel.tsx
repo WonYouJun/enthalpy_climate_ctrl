@@ -9,6 +9,7 @@ import {
   SCENARIO_PRESETS,
   STAGES_9S,
   PERIODS_9P,
+  solveRhFromVpdKpa,
 } from '../engine/enthalpyEngine';
 import { DailyStrategyConfig, NightRhSafetyStatus } from '../engine/dailyStrategy';
 import { DailyStrategySection } from './DailyStrategySection';
@@ -431,93 +432,96 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             unit="W/m²"
             onChange={(v) => onChangeInput({ rad: v, ppfd: Math.round(v * 1.75) })}
           />
-          <div className="pt-2 border-t border-slate-100 space-y-2">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-medium text-slate-700">
-                현재 풍속 <span className="font-mono text-[11px] text-slate-400">wind_speed</span>
-              </span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900">
-                {input.wind_speed.toFixed(1)} m/s
-                <span
-                  className={`ml-1.5 text-[10.5px] font-semibold ${
-                    input.wind_speed >= 15
-                      ? 'text-rose-700'
-                      : input.leeward_wind || input.wind_speed >= 10
-                        ? 'text-amber-700'
-                        : 'text-slate-500'
-                  }`}
-                >
-                  {input.wind_speed >= 15
-                    ? '(강풍 W)'
-                    : input.leeward_wind || input.wind_speed >= 10
-                      ? '(맞바람 L)'
-                      : '(정상)'}
-                </span>
-              </span>
-            </div>
+          <SliderControl
+            label="현재 풍속"
+            code="wind_speed"
+            value={input.wind_speed}
+            min={0}
+            max={25}
+            step={0.5}
+            unit="m/s"
+            onChange={(v) => onChangeInput({ wind_speed: v })}
+          />
+          <div className="flex items-center justify-between text-[11px] -mt-1.5">
+            <span className="text-slate-500">풍속 상태 (W/L 연동)</span>
+            <span
+              className={`font-mono font-semibold tabular-nums ${
+                input.wind_speed >= 15
+                  ? 'text-rose-700'
+                  : input.leeward_wind || input.wind_speed >= 10
+                    ? 'text-amber-700'
+                    : 'text-slate-600'
+              }`}
+            >
+              {input.wind_speed >= 15
+                ? '강풍 감지 W 연동 (천창 ≤15%)'
+                : input.leeward_wind || input.wind_speed >= 10
+                  ? '맞바람 경계 L 연동 (≥10 m/s)'
+                  : '정상 기류 (<10 m/s)'}
+            </span>
+          </div>
 
-            <div className="flex flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-2">
-                <label className="text-xs font-medium text-slate-700 truncate">
-                  강우량 <span className="font-mono text-[11px] text-slate-400">rainfall_mm</span>
-                </label>
-                <div className="flex items-baseline gap-1 shrink-0">
-                  <input
-                    type="number"
-                    value={Number((input.rainfall_mm ?? 0).toFixed(1))}
-                    min={0}
-                    max={30}
-                    step={0.5}
-                    onChange={(e) => {
-                      const parsed = parseFloat(e.target.value);
-                      if (!Number.isNaN(parsed)) {
-                        onChangeInput({
-                          rainfall_mm: Number(Math.max(0, Math.min(30, parsed)).toFixed(1)),
-                        });
-                      }
-                    }}
-                    aria-label="강우량 (mm)"
-                    className="w-16 text-right font-mono text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
-                  />
-                  <span className="font-mono text-[11px] text-slate-500 w-9">mm</span>
-                </div>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-baseline justify-between gap-2">
+              <label className="text-xs font-medium text-slate-700 truncate">
+                강우량 <span className="font-mono text-[11px] text-slate-400">rainfall_mm</span>
+              </label>
+              <div className="flex items-baseline gap-1 shrink-0">
+                <input
+                  type="number"
+                  value={Number((input.rainfall_mm ?? 0).toFixed(1))}
+                  min={0}
+                  max={30}
+                  step={0.5}
+                  onChange={(e) => {
+                    const parsed = parseFloat(e.target.value);
+                    if (!Number.isNaN(parsed)) {
+                      onChangeInput({
+                        rainfall_mm: Number(Math.max(0, Math.min(30, parsed)).toFixed(1)),
+                      });
+                    }
+                  }}
+                  aria-label="강우량 (mm)"
+                  className="w-16 text-right font-mono text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
+                />
+                <span className="font-mono text-[11px] text-slate-500 w-9">mm</span>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={30}
-                step={0.5}
-                value={input.rainfall_mm ?? 0}
-                onChange={(e) => onChangeInput({ rainfall_mm: parseFloat(e.target.value) })}
-                aria-label="강우량 슬라이더"
-                className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
-              />
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-slate-500">강우 상태 (R 연동)</span>
-                <span
-                  className={`font-mono font-semibold tabular-nums ${
-                    input.is_raining ? 'text-blue-700' : 'text-slate-600'
-                  }`}
-                >
-                  {input.is_raining
-                    ? (input.rainfall_mm ?? 0) > 0
-                      ? `강우 감지 (${(input.rainfall_mm ?? 0).toFixed(1)} mm · 천창 0%)`
-                      : flagStatuses.is_raining === 'manual_forced'
-                        ? '강우 수동 적용 (R · 0.0 mm)'
-                        : '강우 감지 (고습·저일사 · R)'
-                    : flagStatuses.is_raining === 'manual_released'
-                      ? '강우 해제 (0.0 mm · 수동)'
-                      : '강우 없음 (0.0 mm)'}
-                </span>
-              </div>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={30}
+              step={0.5}
+              value={input.rainfall_mm ?? 0}
+              onChange={(e) => onChangeInput({ rainfall_mm: parseFloat(e.target.value) })}
+              aria-label="강우량 슬라이더"
+              className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+            />
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-500">강우 상태 (R 연동)</span>
+              <span
+                className={`font-mono font-semibold tabular-nums ${
+                  input.is_raining ? 'text-blue-700' : 'text-slate-600'
+                }`}
+              >
+                {input.is_raining
+                  ? (input.rainfall_mm ?? 0) > 0
+                    ? `강우 감지 (${(input.rainfall_mm ?? 0).toFixed(1)} mm · 천창 0%)`
+                    : flagStatuses.is_raining === 'manual_forced'
+                      ? '강우 수동 적용 (R · 0.0 mm)'
+                      : '강우 감지 (고습·저일사 · R)'
+                  : flagStatuses.is_raining === 'manual_released'
+                    ? '강우 해제 (0.0 mm · 수동)'
+                    : '강우 없음 (0.0 mm)'}
+              </span>
             </div>
           </div>
         </div>
 
-        {/* 그룹 3: 9S-9P 목표 및 풍속 */}
+        {/* 그룹 3: 9S-9P 목표 설정 */}
         <div className="space-y-3">
           <div className="text-xs font-semibold text-slate-800 pb-1 border-b border-slate-200">
-            9S-9P 목표 및 외기 풍속
+            9S-9P 목표 설정
           </div>
           <SliderControl
             label="목표 온도"
@@ -539,16 +543,20 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             unit="kPa"
             onChange={(v) => onChangeInput({ vpd_target: v })}
           />
-          <SliderControl
-            label="외기 풍속 (≥15 강풍)"
-            code="wind_speed"
-            value={input.wind_speed}
-            min={0}
-            max={25}
-            step={0.5}
-            unit="m/s"
-            onChange={(v) => onChangeInput({ wind_speed: v })}
-          />
+          <div className="bg-slate-50 border border-slate-200 rounded px-2.5 py-2 space-y-1 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">산출 목표 상대습도</span>
+              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                {solveRhFromVpdKpa(input.t_target, input.vpd_target).toFixed(1)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">적용 생육·시간대</span>
+              <span className="font-mono font-semibold text-slate-700 tabular-nums">
+                {selectedStageId} · {selectedPeriodId}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* 그룹 4: 상태 플래그 & 직전 천창 개도율 */}
@@ -573,6 +581,26 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
               status={flagStatuses.is_raining}
               onToggle={(checked) => onToggleFlag('is_raining', checked)}
             />
+            <div
+              className={`flex items-center justify-between gap-2 text-xs border rounded px-2.5 py-1.5 ${
+                input.wind_speed >= 15
+                  ? 'bg-rose-50/80 border-rose-300 text-rose-900'
+                  : input.leeward_wind || input.wind_speed >= 10
+                    ? 'bg-amber-50/70 border-amber-300 text-amber-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-600'
+              }`}
+            >
+              <span className="font-medium truncate">
+                강풍 인터락 (W ≥15 m/s)
+              </span>
+              <span className="font-mono text-[11px] font-semibold tabular-nums shrink-0">
+                {input.wind_speed >= 15
+                  ? `강풍 감지 W (${input.wind_speed.toFixed(1)} m/s)`
+                  : input.leeward_wind || input.wind_speed >= 10
+                    ? `맞바람 L (${input.wind_speed.toFixed(1)} m/s)`
+                    : `정상 (${input.wind_speed.toFixed(1)} m/s)`}
+              </span>
+            </div>
             <FlagCheckbox
               label="야간 (P8~P3)"
               checked={input.is_night}
