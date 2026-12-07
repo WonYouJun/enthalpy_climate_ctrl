@@ -497,6 +497,19 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
           </div>
         )}
 
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5 text-[11px] font-mono text-slate-600 tabular-nums">
+          <span>
+            실측 PPFD <strong className="text-slate-900">{report.effective_ppfd}</strong> μmol
+            <span className="text-slate-400 ml-1">
+              (자연 {report.ppfd_breakdown.naturalPpfd}
+              {report.ppfd_breakdown.supplementalOn ? ` + 보광 ${report.ppfd_breakdown.supplementalPpfd}` : ''})
+            </span>
+          </span>
+          <span>
+            LSP {input.dynamic_lsp} ({Math.round((report.effective_ppfd / Math.max(1, input.dynamic_lsp)) * 100)}%) · DLI {data_dictionary.dli_daily.toFixed(1)}
+          </span>
+        </div>
+
         {/* 천창 개도율 산출 파이프라인 */}
         <div className="bg-slate-50 border border-slate-200 rounded p-2.5 space-y-1.5 text-xs">
           <div className="flex items-center justify-between">

@@ -93,6 +93,70 @@ export interface EnvInput {
   wind_caution_vent_cap_pct?: number;
   /** 강풍 인터락 풍속 임계값 (m/s, 천창 0% 긴급 전폐) */
   wind_interlock_threshold_ms?: number;
+  /** 보광등 가동 여부 */
+  supplemental_light_on?: boolean;
+  /** 보광등 광량 (μmol/m²/s, 기본 150) */
+  supplemental_light_ppfd?: number;
+}
+
+export const CLADDING_PAR_TRANSMITTANCE: Record<CladdingTypeId, number> = {
+  venlo_glass: 0.875,
+  po_pe_film: 0.80,
+  pc_lightweight: 0.78,
+};
+
+export interface PpfdBreakdown {
+  naturalUnshadedPpfd: number;
+  claddingTransmittance: number;
+  screen1Pct: number;
+  screen2Pct: number;
+  screenTransmittance: number;
+  naturalPpfd: number;
+  supplementalOn: boolean;
+  supplementalPpfd: number;
+  totalPpfd: number;
+}
+
+export function calcNaturalAndTotalPpfd(
+  inp: Pick<
+    EnvInput,
+    | 'rad'
+    | 'cladding_type'
+    | 'supplemental_light_on'
+    | 'supplemental_light_ppfd'
+  >,
+  screen1Pct = 0,
+  screen2Pct = 0
+): PpfdBreakdown {
+  const claddingId: CladdingTypeId =
+    inp.cladding_type && CLADDING_PAR_TRANSMITTANCE[inp.cladding_type]
+      ? inp.cladding_type
+      : 'venlo_glass';
+  const claddingTransmittance = CLADDING_PAR_TRANSMITTANCE[claddingId];
+  const naturalUnshadedPpfd = Math.max(0, inp.rad) * 2.0 * claddingTransmittance;
+  const s1Factor = Math.max(0.5, 1.0 - 0.5 * (Math.max(0, Math.min(100, screen1Pct)) / 100));
+  const s2Factor = Math.max(0.85, 1.0 - 0.12 * (Math.max(0, Math.min(100, screen2Pct)) / 100));
+  const screenTransmittance = Number((s1Factor * s2Factor).toFixed(4));
+  const naturalPpfd = Math.round(naturalUnshadedPpfd * screenTransmittance);
+  const supplementalOn = Boolean(inp.supplemental_light_on);
+  const supplementalRaw =
+    inp.supplemental_light_ppfd !== undefined && Number.isFinite(inp.supplemental_light_ppfd)
+      ? Math.max(0, Math.min(600, inp.supplemental_light_ppfd))
+      : 150;
+  const supplementalPpfd = supplementalOn ? Math.round(supplementalRaw) : 0;
+  const totalPpfd = Math.round(Math.max(0, Math.min(2500, naturalPpfd + supplementalPpfd)));
+
+  return {
+    naturalUnshadedPpfd: Math.round(naturalUnshadedPpfd),
+    claddingTransmittance,
+    screen1Pct,
+    screen2Pct,
+    screenTransmittance,
+    naturalPpfd,
+    supplementalOn,
+    supplementalPpfd,
+    totalPpfd,
+  };
 }
 
 export type CladdingTypeId = 'venlo_glass' | 'po_pe_film' | 'pc_lightweight';
@@ -653,6 +717,8 @@ export interface ReportMappingResult {
   screen_arbitration_note: string | null;
   wind_thresholds: ResolvedWindThresholds;
   wind_caution_cap_pct: number | null;
+  ppfd_breakdown: PpfdBreakdown;
+  effective_ppfd: number;
   advisory_message: string;
 }
 
@@ -1201,16 +1267,24 @@ export function simulateStep(
   }
 
   // Layer 3: 스크린 1·2 기본 산출 + 강풍 텐션 보호 + 천창 인터락 연동 + Layer 2 금지 조합 강제 치환
-  const highLight = inp.rad > 700.0 || (inp.ppfd !== null && inp.ppfd > inp.dynamic_lsp) || inp.rad_spike;
+  const preScreenPpfdBreakdown = calcNaturalAndTotalPpfd(inp, 0, 0);
+  const effectiveInputPpfd = inp.ppfd !== null ? inp.ppfd : preScreenPpfdBreakdown.totalPpfd;
+  const highLight =
+    inp.rad > 700.0 ||
+    Math.max(effectiveInputPpfd, preScreenPpfdBreakdown.totalPpfd) > inp.dynamic_lsp ||
+    inp.rad_spike;
   let screen1Pct = 0.0;
   let screen1Reason = '';
 
   if (highLight) {
     screen1Pct = inp.t_in >= 35.0 ? 100.0 : 45.0;
+    const suppTag = preScreenPpfdBreakdown.supplementalOn
+      ? `, 보광 +${preScreenPpfdBreakdown.supplementalPpfd}`
+      : '';
     screen1Reason =
       inp.t_in >= 35.0
-        ? `극고온(t_in ≥ 35°C) + 강광(Rad=${inp.rad} W/m²) → 100% 전면 차광`
-        : `일사/PPFD 임계 초과(Rad=${inp.rad} W/m², LSP=${inp.dynamic_lsp}) → 45% 반사 차광`;
+        ? `극고온(t_in ≥ 35°C) + 강광(Rad=${inp.rad} W/m², PPFD=${Math.round(effectiveInputPpfd)}${suppTag}) → 100% 전면 차광`
+        : `일사/PPFD 임계 초과(Rad=${inp.rad} W/m², PPFD=${Math.round(effectiveInputPpfd)}${suppTag}, LSP=${inp.dynamic_lsp}) → 45% 반사 차광`;
   } else if (inp.is_night && inp.t_out <= 5.0) {
     screen1Pct = 100.0;
     screen1Reason = `야간 한파(t_out=${inp.t_out}°C ≤ 5°C) → 이중 보온 보조 100% 전개`;
@@ -1426,8 +1500,9 @@ export function simulateStep(
       ? 0.0
       : roundTo((finalVentPct / 100.0) * (6.0 + inp.wind_speed * 2.4), 1);
 
-  // 일일 누적광량 DLI (mol/m²/d): 입력값 우선, 미입력 시 PPFD(또는 일사량*1.75) 기준 10시간 환산 추정
-  const estPpfd = inp.ppfd !== null ? inp.ppfd : inp.rad * 1.75;
+  // 일일 누적광량 DLI (mol/m²/d): 입력값 우선, 미입력 시 실측 PPFD(자연광+보광등) 기준 10시간 환산 추정
+  const ppfdBreakdown = calcNaturalAndTotalPpfd(inp, screen1Pct, screen2Pct);
+  const estPpfd = inp.ppfd !== null ? inp.ppfd : ppfdBreakdown.totalPpfd;
   const envDli =
     inp.dli_daily !== undefined
       ? roundTo(inp.dli_daily, 2)
@@ -1688,6 +1763,8 @@ export function simulateStep(
       screen_arbitration_note: screenArbitrationNote,
       wind_thresholds: wt,
       wind_caution_cap_pct: windCaution ? wt.windCautionVentCapPct : null,
+      ppfd_breakdown: ppfdBreakdown,
+      effective_ppfd: Math.round(estPpfd),
       advisory_message: advisoryMessage,
     },
     data_dictionary: dataDictionary,
@@ -1769,8 +1846,10 @@ export function evaluateAutoOperatingFlags(
   const autoLeewardWind = inp.wind_speed >= wt.leewardThresholdMs;
 
   // 5) 일사 급증 스파이크 (S): 일사 > 900 W/m² 또는 실측 PPFD가 동적 광포화점의 135% 초과
+  const ppfdForSpike =
+    inp.ppfd !== null ? inp.ppfd : calcNaturalAndTotalPpfd(inp, 0, 0).totalPpfd;
   const autoRadSpike =
-    inp.rad > 900.0 || (inp.ppfd !== null && inp.ppfd > inp.dynamic_lsp * 1.35);
+    inp.rad > 900.0 || ppfdForSpike > inp.dynamic_lsp * 1.35;
 
   // 6) 기계공조 강제: 주간에 외기 환기 불리(h_out >= h_in & x_out >= x_in) + 고온·과습 축적 또는 강우 전폐 중 비상 고온·고습
   const effectiveRaining = resolvedContext?.is_raining ?? autoRaining;

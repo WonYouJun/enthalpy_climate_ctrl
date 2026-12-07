@@ -8,6 +8,7 @@ import {
   GREENHOUSE_CLADDING_PROFILES,
   OperatingFlagKey,
   OperatingFlagStatusMap,
+  PpfdBreakdown,
   SCENARIO_PRESETS,
   STAGES_9S,
   PERIODS_9P,
@@ -21,6 +22,8 @@ import { CladdingWindHelpButton } from './CladdingWindHelpButton';
 interface TopControlPanelProps {
   input: EnvInput;
   dynamicLspBreakdown: DynamicLspBreakdown;
+  ppfdBreakdown: PpfdBreakdown;
+  effectivePpfd: number;
   customBaseLsp: number | null;
   flagStatuses: OperatingFlagStatusMap;
   selectedStageId: string;
@@ -150,6 +153,8 @@ function FlagCheckbox({ label, checked, status, onToggle }: FlagCheckboxProps) {
 export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   input,
   dynamicLspBreakdown,
+  ppfdBreakdown,
+  effectivePpfd,
   customBaseLsp,
   flagStatuses,
   selectedStageId,
@@ -185,6 +190,11 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   const isWindCaution = !isWindInterlock && input.wind_speed >= wt.windCautionThresholdMs;
   const isLeewardActive =
     !isWindInterlock && (input.leeward_wind || input.wind_speed >= wt.leewardThresholdMs);
+  const suppLightOn = Boolean(input.supplemental_light_on);
+  const suppLightPpfd =
+    input.supplemental_light_ppfd !== undefined && Number.isFinite(input.supplemental_light_ppfd)
+      ? Math.max(0, Math.min(600, Math.round(input.supplemental_light_ppfd)))
+      : 150;
 
   const handleSelectCladding = (claddingId: CladdingTypeId) => {
     const profile = GREENHOUSE_CLADDING_PROFILES[claddingId];
@@ -456,6 +466,100 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             unit="°C"
             onChange={(v) => onChangeInput({ t_leaf: v })}
           />
+
+          {/* 보광등 제어 (ON/OFF 체크박스 + 보광 광량 입력·슬라이더 + 실측 PPFD 합산) */}
+          <div
+            className={`border rounded-md p-2.5 space-y-2 transition-colors ${
+              suppLightOn
+                ? 'bg-amber-50/75 border-amber-300'
+                : 'bg-slate-50/80 border-slate-200'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={suppLightOn}
+                  onChange={(e) =>
+                    onChangeInput({
+                      supplemental_light_on: e.target.checked,
+                      supplemental_light_ppfd: suppLightPpfd,
+                    })
+                  }
+                  className="rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                />
+                <span>보광등</span>
+                <span className="font-mono text-[10.5px] font-normal text-slate-500">
+                  supp_light
+                </span>
+              </label>
+              <span
+                className={`font-mono text-[11px] font-bold tabular-nums ${
+                  suppLightOn ? 'text-amber-800' : 'text-slate-400'
+                }`}
+              >
+                {suppLightOn ? `ON (+${suppLightPpfd})` : 'OFF'}
+              </span>
+            </div>
+
+            <div className={`flex flex-col gap-1.5 ${suppLightOn ? '' : 'opacity-75'}`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <label
+                  htmlFor="supp-light-ppfd-input"
+                  className="text-[11px] font-medium text-slate-700 truncate"
+                >
+                  보광 광량
+                </label>
+                <div className="flex items-baseline gap-1 shrink-0">
+                  <input
+                    id="supp-light-ppfd-input"
+                    type="number"
+                    value={suppLightPpfd}
+                    min={0}
+                    max={600}
+                    step={10}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      if (!Number.isNaN(parsed)) {
+                        onChangeInput({
+                          supplemental_light_ppfd: Math.round(
+                            Math.max(0, Math.min(600, parsed))
+                          ),
+                        });
+                      }
+                    }}
+                    aria-label="보광등 광량 (μmol/m²/s)"
+                    className="w-16 text-right font-mono text-xs font-semibold text-slate-900 bg-white border border-slate-200 rounded px-1.5 py-0.5 focus:outline-none focus:border-amber-600 tabular-nums"
+                  />
+                  <span className="font-mono text-[10.5px] text-slate-500 w-9">μmol</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={600}
+                step={10}
+                value={suppLightPpfd}
+                onChange={(e) =>
+                  onChangeInput({
+                    supplemental_light_ppfd: parseFloat(e.target.value),
+                  })
+                }
+                aria-label="보광등 광량 슬라이더"
+                className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 pt-1 border-t border-slate-200/80 text-[10.5px] font-mono tabular-nums text-slate-600">
+              <span>
+                자연광 {ppfdBreakdown.naturalPpfd}
+                {suppLightOn ? ` + 보광 ${ppfdBreakdown.supplementalPpfd}` : ''}
+              </span>
+              <span className="font-bold text-slate-900">
+                실측 PPFD {effectivePpfd.toLocaleString()} μmol
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* 그룹 2: 외부 기상대 센서 */}
@@ -491,7 +595,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             max={1200}
             step={10}
             unit="W/m²"
-            onChange={(v) => onChangeInput({ rad: v, ppfd: Math.round(v * 1.75) })}
+            onChange={(v) => onChangeInput({ rad: v })}
           />
           <SliderControl
             label="현재 풍속"
@@ -703,7 +807,8 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             {input.dynamic_lsp.toLocaleString()} μmol/m²/s
           </span>
           <span className="text-[11px] text-slate-500 whitespace-nowrap">
-            · 자동 연동 (t_in · rh_in · VPD · CO₂ · {dynamicLspBreakdown.baseSourceLabel})
+            · 실측 PPFD <strong className="font-mono text-slate-800">{effectivePpfd.toLocaleString()}</strong> ({Math.round((effectivePpfd / Math.max(1, input.dynamic_lsp)) * 100)}%
+            {suppLightOn ? ` · 보광 +${ppfdBreakdown.supplementalPpfd}` : ''}) · {dynamicLspBreakdown.baseSourceLabel}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-slate-600 tabular-nums">
@@ -745,10 +850,10 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             <SliderControl
               label="실측 PPFD"
               code="ppfd"
-              value={input.ppfd ?? Math.round(input.rad * 1.75)}
+              value={input.ppfd ?? ppfdBreakdown.totalPpfd}
               min={0}
-              max={2200}
-              step={20}
+              max={2500}
+              step={10}
               unit="μmol"
               onChange={(v) => onChangeInput({ ppfd: v })}
             />

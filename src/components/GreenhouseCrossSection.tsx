@@ -45,8 +45,9 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
         </div>
         <div className="text-right font-mono text-xs text-slate-600 tabular-nums">
           <div>각도 {report.vent_target_angle.toFixed(1)}° / {input.vent_max_angle}°</div>
-          <div className="text-[11px] text-slate-400">
-            {input.is_night ? '야간(보온)' : `일사 ${input.rad} W/m²`}
+          <div className="text-[11px] text-slate-500">
+            {input.is_night ? '야간(보온)' : `일사 ${input.rad} W/m²`} · PPFD {report.effective_ppfd}
+            {report.ppfd_breakdown.supplementalOn ? ` (+보광 ${report.ppfd_breakdown.supplementalPpfd})` : ''}
           </div>
         </div>
       </div>
@@ -318,6 +319,34 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
             </g>
           )}
 
+          {/* 보광등 (스크린 하부 y=181 ~ 작물 상부 조사) */}
+          {report.ppfd_breakdown.supplementalOn && report.ppfd_breakdown.supplementalPpfd > 0 && (
+            <g>
+              {[125, 230, 335].map((lx) => (
+                <g key={`supp-light-${lx}`}>
+                  <polygon
+                    points={`${lx - 11},185 ${lx + 11},185 ${lx + 26},228 ${lx - 26},228`}
+                    fill="#fbbf24"
+                    fillOpacity="0.22"
+                  />
+                  <rect
+                    x={lx - 13}
+                    y={180}
+                    width="26"
+                    height="5"
+                    rx="1"
+                    fill="#f59e0b"
+                    stroke="#b45309"
+                    strokeWidth="0.9"
+                  />
+                </g>
+              ))}
+              <text x="348" y="186" className="font-mono text-[8.5px] font-bold" fill="#b45309">
+                보광 +{report.ppfd_breakdown.supplementalPpfd}
+              </text>
+            </g>
+          )}
+
           {/* 고압 포그 노즐 (y=192) */}
           <line x1="115" y1="192" x2="345" y2="192" stroke="#94a3b8" strokeWidth="1" />
           {report.fog_active && (
@@ -471,7 +500,7 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
             모드 {layer2.mode_code} · 환기 {report.ach.toFixed(1)} ACH
           </text>
           <text x="16" y="344" className="font-mono text-[10px]" fill="#475569">
-            난방: {layer2.boiler_on ? 'ON' : 'OFF'} · HP: {layer2.heat_pump_on ? 'ON' : 'OFF'} · 포그: {report.fog_active ? 'ON' : 'OFF'} · 팬: {report.circulation_fan_on ? 'ON' : 'OFF'}
+            난방: {layer2.boiler_on ? 'ON' : 'OFF'} · HP: {layer2.heat_pump_on ? 'ON' : 'OFF'} · 포그: {report.fog_active ? 'ON' : 'OFF'} · 팬: {report.circulation_fan_on ? 'ON' : 'OFF'} · 보광: {report.ppfd_breakdown.supplementalOn ? 'ON' : 'OFF'}
           </text>
           <text x="444" y="344" textAnchor="end" className="font-mono text-[10px]" fill="#475569">
             천창 {layer3.roof_vent_pct.toFixed(1)}% ({report.vent_target_angle.toFixed(1)}°)

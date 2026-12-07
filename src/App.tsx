@@ -9,6 +9,7 @@ import {
   SCENARIO_PRESETS,
   STAGES_9S,
   calcDynamicLsp,
+  calcNaturalAndTotalPpfd,
   calcPollenViabilityIndex,
   simulateStep,
   syncOperatingFlags,
@@ -73,11 +74,27 @@ function withAutoDynamicLsp(
   };
 }
 
+function withAutoSyncedPpfd(inp: EnvInput): EnvInput {
+  const baseBreakdown = calcNaturalAndTotalPpfd(inp, 0, 0);
+  const prelim = simulateStep({ ...inp, ppfd: baseBreakdown.totalPpfd });
+  const finalBreakdown = calcNaturalAndTotalPpfd(
+    inp,
+    prelim.layer3.screen1_pct,
+    prelim.layer3.screen2_pct
+  );
+  return {
+    ...inp,
+    ppfd: finalBreakdown.totalPpfd,
+  };
+}
+
 function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
   const withDefaults: EnvInput = {
     zone_id: 'Z-TX-01',
     week_no: 14,
     cladding_type: 'venlo_glass',
+    supplemental_light_on: false,
+    supplemental_light_ppfd: 150,
     ...scenario.input,
   };
   const withLsp = withAutoDynamicLsp(
@@ -85,11 +102,10 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
     scenario.stageId,
     scenario.periodId
   );
-  const synced = syncOperatingFlags(
-    withLsp,
-    getPeriodIsNight(scenario.periodId),
-    {}
-  );
+  const isNight = getPeriodIsNight(scenario.periodId);
+  const preSynced = syncOperatingFlags(withLsp, isNight, {});
+  const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+  const synced = syncOperatingFlags(withPpfd, isNight, {});
   return {
     activeScenarioId: scenario.id,
     selectedStageId: scenario.stageId,
@@ -267,7 +283,9 @@ export default function App() {
       const patched = strategyLinked
         ? applyStrategyTargetToInput(basePatched, stageId, periodId, activeStrategy, null)
         : withAutoDynamicLsp(basePatched, stageId, periodId, { customBaseLsp: null });
-      const synced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
+      const preSynced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
+      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const synced = syncOperatingFlags(withPpfd, period.is_night, prev.flagOverrides);
       return {
         ...prev,
         selectedStageId: stageId,
@@ -297,11 +315,10 @@ export default function App() {
           nextStrategy,
           null
         );
-        const synced = syncOperatingFlags(
-          patched,
-          getPeriodIsNight(prev.selectedPeriodId),
-          prev.flagOverrides
-        );
+        const isNight = getPeriodIsNight(prev.selectedPeriodId);
+        const preSynced = syncOperatingFlags(patched, isNight, prev.flagOverrides);
+        const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+        const synced = syncOperatingFlags(withPpfd, isNight, prev.flagOverrides);
         return {
           ...prev,
           activeScenarioId: 'custom',
@@ -421,11 +438,14 @@ export default function App() {
         }
       }
 
-      const synced = syncOperatingFlags(
-        withTargets,
-        getPeriodIsNight(prev.selectedPeriodId),
-        nextOverrides
-      );
+      const isNight = getPeriodIsNight(prev.selectedPeriodId);
+      const preSynced = syncOperatingFlags(withTargets, isNight, nextOverrides);
+      const finalInput =
+        patch.ppfd !== undefined ? preSynced.nextInput : withAutoSyncedPpfd(preSynced.nextInput);
+      const synced =
+        patch.ppfd !== undefined
+          ? preSynced
+          : syncOperatingFlags(finalInput, isNight, nextOverrides);
       return {
         ...prev,
         activeScenarioId: 'custom',
@@ -455,11 +475,10 @@ export default function App() {
           customBaseLsp: nextBaseLsp,
         }
       );
-      const synced = syncOperatingFlags(
-        updatedInput,
-        getPeriodIsNight(prev.selectedPeriodId),
-        prev.flagOverrides
-      );
+      const isNight = getPeriodIsNight(prev.selectedPeriodId);
+      const preSynced = syncOperatingFlags(updatedInput, isNight, prev.flagOverrides);
+      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const synced = syncOperatingFlags(withPpfd, isNight, prev.flagOverrides);
       return {
         ...prev,
         activeScenarioId: 'custom',
@@ -473,13 +492,16 @@ export default function App() {
 
   const handleToggleFlag = (flag: OperatingFlagKey, checked: boolean) => {
     setSim((prev) => {
-      const synced = toggleOperatingFlag(
+      const isNight = getPeriodIsNight(prev.selectedPeriodId);
+      const preSynced = toggleOperatingFlag(
         prev.input,
-        getPeriodIsNight(prev.selectedPeriodId),
+        isNight,
         prev.flagOverrides,
         flag,
         checked
       );
+      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const synced = syncOperatingFlags(withPpfd, isNight, preSynced.nextOverrides);
       return {
         ...prev,
         activeScenarioId: 'custom',
@@ -560,11 +582,10 @@ export default function App() {
         : withAutoDynamicLsp(rawSteppedInput, prev.selectedStageId, prev.selectedPeriodId, {
             customBaseLsp: prev.customBaseLsp,
           });
-      const synced = syncOperatingFlags(
-        steppedInput,
-        getPeriodIsNight(prev.selectedPeriodId),
-        prev.flagOverrides
-      );
+      const isNight = getPeriodIsNight(prev.selectedPeriodId);
+      const preSynced = syncOperatingFlags(steppedInput, isNight, prev.flagOverrides);
+      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const synced = syncOperatingFlags(withPpfd, isNight, prev.flagOverrides);
 
       return {
         ...prev,
@@ -601,11 +622,14 @@ export default function App() {
             : null,
           customBaseLsp: prev.customBaseLsp,
         });
-        const synced = syncOperatingFlags(
-          withLsp,
-          getPeriodIsNight(nextPeriod),
-          prev.flagOverrides
-        );
+        const isNight = getPeriodIsNight(nextPeriod);
+        const preSynced = syncOperatingFlags(withLsp, isNight, prev.flagOverrides);
+        const finalInput =
+          patch.ppfd !== undefined ? preSynced.nextInput : withAutoSyncedPpfd(preSynced.nextInput);
+        const synced =
+          patch.ppfd !== undefined
+            ? preSynced
+            : syncOperatingFlags(finalInput, isNight, prev.flagOverrides);
         return {
           ...prev,
           activeScenarioId: 'custom',
@@ -681,6 +705,8 @@ export default function App() {
         <TopControlPanel
           input={sim.input}
           dynamicLspBreakdown={dynamicLspBreakdown}
+          ppfdBreakdown={result.report.ppfd_breakdown}
+          effectivePpfd={result.report.effective_ppfd}
           customBaseLsp={sim.customBaseLsp}
           flagStatuses={sim.flagStatuses}
           selectedStageId={sim.selectedStageId}
