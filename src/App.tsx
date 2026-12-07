@@ -409,10 +409,21 @@ export default function App() {
               customBaseLsp: prev.customBaseLsp,
             });
 
+      let nextOverrides = prev.flagOverrides;
+      if (patch.rainfall_mm !== undefined) {
+        if (
+          (patch.rainfall_mm > 0 && prev.flagOverrides.is_raining === 'released') ||
+          (patch.rainfall_mm === 0 && prev.flagOverrides.is_raining === 'forced')
+        ) {
+          nextOverrides = { ...prev.flagOverrides };
+          delete nextOverrides.is_raining;
+        }
+      }
+
       const synced = syncOperatingFlags(
         withTargets,
         getPeriodIsNight(prev.selectedPeriodId),
-        prev.flagOverrides
+        nextOverrides
       );
       return {
         ...prev,

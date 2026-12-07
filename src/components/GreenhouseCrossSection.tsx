@@ -1,5 +1,6 @@
 import React from 'react';
 import { EnvInput, SimulationOutput } from '../engine/enthalpyEngine';
+import { CirculationFanHelpButton } from './CirculationFanHelpButton';
 
 interface GreenhouseCrossSectionProps {
   input: EnvInput;
@@ -530,15 +531,34 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
           <span className="font-mono font-bold">{report.fog_active ? 'ON' : 'OFF'}</span>
         </div>
         <div
-          className={`border rounded px-2.5 py-1.5 flex items-center justify-between ${
+          className={`border rounded px-2.5 py-1.5 flex items-center justify-between gap-1 ${
             report.circulation_fan_on
               ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
               : 'bg-slate-50 border-slate-200 text-slate-500'
           }`}
         >
-          <span className="font-medium">순환 팬</span>
+          <span className="inline-flex items-center gap-1 font-medium">
+            <span>순환 팬</span>
+            <CirculationFanHelpButton
+              fanOn={report.circulation_fan_on}
+              fanMode={report.circulation_fan_mode}
+              fanReason={report.circulation_fan_reason}
+            />
+          </span>
           <span className="font-mono font-bold">{report.circulation_fan_on ? 'ON' : 'OFF'}</span>
         </div>
+      </div>
+      <div
+        className={`text-[11px] rounded px-2.5 py-1.5 border break-keep ${
+          report.circulation_fan_on
+            ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
+            : 'bg-slate-50 border-slate-200 text-slate-600'
+        }`}
+      >
+        <span className="font-semibold">
+          순환팬 {report.circulation_fan_on ? 'ON' : 'OFF'} 사유:
+        </span>{' '}
+        {report.circulation_fan_reason}
       </div>
     </section>
   );

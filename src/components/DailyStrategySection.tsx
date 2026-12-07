@@ -27,6 +27,8 @@ interface DailyStrategySectionProps {
   selectedStageId: string;
   selectedPeriodId: string;
   altitudeM: number;
+  currentTIn?: number;
+  currentRhIn?: number;
   strategy: DailyStrategyConfig;
   savedStrategies: DailyStrategyConfig[];
   strategyLinked: boolean;
@@ -60,6 +62,8 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
   selectedStageId,
   selectedPeriodId,
   altitudeM,
+  currentTIn,
+  currentRhIn,
   strategy,
   savedStrategies,
   strategyLinked,
@@ -197,12 +201,47 @@ export const DailyStrategySection: React.FC<DailyStrategySectionProps> = ({
           <p className="text-xs text-slate-500 mt-0.5">
             전략: <span className="font-semibold text-slate-700">{strategy.name}</span> · 기준:{' '}
             {stageMeta.label} · 일출 {formatHourToHHMM(strategy.sunriseHour)} / 일몰{' '}
-            {formatHourToHHMM(strategy.sunsetHour)} · 현재 {activePoint.periodId} 목표{' '}
-            <span className="font-mono font-semibold text-slate-800">
-              {activePoint.t_target.toFixed(1)}°C / {activePoint.rh_target.toFixed(0)}% (VPD{' '}
-              {activePoint.vpd_target.toFixed(2)} kPa · h_target {activePoint.h_target.toFixed(1)} kJ/kg)
-            </span>
+            {formatHourToHHMM(strategy.sunsetHour)}
           </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs bg-slate-50 border border-slate-200 rounded px-2.5 py-1.5">
+            {currentTIn !== undefined && currentRhIn !== undefined && (
+              <>
+                <span className="inline-flex items-baseline gap-1">
+                  <span className="text-[11px] font-medium text-slate-500">현재 실내</span>
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">
+                    {currentTIn.toFixed(1)}°C / {currentRhIn.toFixed(0)}%
+                  </span>
+                </span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+              </>
+            )}
+            <span className="inline-flex items-baseline gap-1">
+              <span className="text-[11px] font-medium text-slate-500">
+                {activePoint.periodId} 목표
+              </span>
+              <span className="font-mono font-bold text-blue-700 tabular-nums">
+                {activePoint.t_target.toFixed(1)}°C / {activePoint.rh_target.toFixed(0)}%
+              </span>
+            </span>
+            {currentTIn !== undefined && currentRhIn !== undefined && (() => {
+              const dt = currentTIn - activePoint.t_target;
+              const drh = currentRhIn - activePoint.rh_target;
+              const nearTarget = Math.abs(dt) <= 1.0 && Math.abs(drh) <= 5.0;
+              return (
+                <span
+                  className={`font-mono text-[11px] font-semibold tabular-nums ${
+                    nearTarget ? 'text-emerald-700' : 'text-amber-700'
+                  }`}
+                >
+                  (편차 {dt >= 0 ? '+' : ''}{dt.toFixed(1)}°C / {drh >= 0 ? '+' : ''}{drh.toFixed(0)}%p
+                  {nearTarget ? ' · 목표 근접' : ''})
+                </span>
+              );
+            })()}
+            <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              · VPD {activePoint.vpd_target.toFixed(2)} kPa · h_target {activePoint.h_target.toFixed(1)} kJ/kg
+            </span>
+          </div>
           {nightRhInterlockReverted && (
             <div className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded px-2.5 py-1">
               <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />

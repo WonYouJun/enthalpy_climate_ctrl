@@ -35,6 +35,8 @@ export interface EnvInput {
   wind_speed: number;
   /** 강우 여부 (Layer 3 코드 R 트리거 -> 천창 0% 긴급 전폐) */
   is_raining: boolean;
+  /** 외부 기상대 강우량 (mm, >0 시 강우 감지 및 Layer 3 R 인터락 연동) */
+  rainfall_mm?: number;
   /** 9S-9P 목표 온도 (°C) */
   t_target: number;
   /** 9S-9P 목표 VPD (kPa) */
@@ -349,6 +351,7 @@ export const SCENARIO_PRESETS: ScenarioPreset[] = [
       rad: 320.0,
       wind_speed: 17.5,
       is_raining: true,
+      rainfall_mm: 4.5,
       t_target: 24.0,
       vpd_target: 1.0,
       t_leaf: 27.0,
@@ -539,6 +542,8 @@ export interface ReportMappingResult {
   ach: number;
   fog_active: boolean;
   circulation_fan_on: boolean;
+  circulation_fan_mode: string;
+  circulation_fan_reason: string;
   screen_arbitration_note: string | null;
   advisory_message: string;
 }
@@ -724,6 +729,130 @@ function resolveReportLayer3(inp: EnvInput): { code: string; label: string } {
   if (l && s) return { code: 'S/L', label: 'S/L (맞바람 풍하측 배기 + 차광 동시)' };
   if (l) return { code: 'L', label: 'L (Leeward: 풍상측 폐쇄·풍하측 벤츄리 배기)' };
   return { code: 'S', label: 'S (Spike: 일사 급증 피드포워드 차광)' };
+}
+
+export interface CirculationFanDecision {
+  on: boolean;
+  modeLabel: string;
+  reason: string;
+}
+
+/**
+ * 순환팬(교반기) ON/OFF 및 1줄 판정 사유 산출
+ * - 정지(OFF) 우선조건: 환기창 대개방·강제 배기(기류 충돌/에너지 낭비 방지), 고온·건조(과도한 증산 위조·팁번 방지)
+ * - 작동(ON) 조건: 고습·결로 우려, 난방·제습 설비 연동, 밀폐·보온 시간대, 광합성·CO2 시비 시간대
+ */
+export function resolveCirculationFanState(params: {
+  inp: EnvInput;
+  vpdKpa: number;
+  finalVentPct: number;
+  modeCode: 'Mode A' | 'Mode B' | 'Mode C' | 'Mode D';
+  heatPumpOn: boolean;
+  boilerOn: boolean;
+  condensationRisk: boolean;
+  nightOverHumid: boolean;
+}): CirculationFanDecision {
+  const {
+    inp,
+    vpdKpa,
+    finalVentPct,
+    modeCode,
+    heatPumpOn,
+    boilerOn,
+    condensationRisk,
+    nightOverHumid,
+  } = params;
+
+  const highTempDryStress =
+    vpdKpa > Math.max(1.5, inp.vpd_target + 0.35) ||
+    (vpdKpa > 1.35 && inp.t_in >= 28.0 && !condensationRisk);
+
+  const wideVentActive = finalVentPct >= 35.0;
+  const forcedExhaustCollision =
+    heatPumpOn && !condensationRisk && inp.rh_in < 75.0 && finalVentPct >= 15.0;
+
+  // 1) OFF 우선조건: 고온·건조 조건(위조·팁번 예방)
+  if (highTempDryStress) {
+    return {
+      on: false,
+      modeLabel: 'OFF (건조 스트레스 보호)',
+      reason: `고온·건조(VPD ${vpdKpa.toFixed(2)} kPa) → 과도한 증산(위조·팁번) 방지를 위해 정지`,
+    };
+  }
+
+  // 2) OFF 우선조건: 환기창 대개방 또는 강제 배기 충돌 구간
+  if (wideVentActive) {
+    return {
+      on: false,
+      modeLabel: 'OFF (대환기 연동 정지)',
+      reason: `환기창 대개방(${finalVentPct.toFixed(1)}% ≥ 35%) → 자연환기 기류 충돌 및 에너지 낭비 방지 정지`,
+    };
+  }
+
+  if (forcedExhaustCollision) {
+    return {
+      on: false,
+      modeLabel: 'OFF (배기 충돌 방지)',
+      reason: `기계 배기·환기 병행(${finalVentPct.toFixed(1)}%) → 기류 충돌 및 전력 낭비 방지 정지`,
+    };
+  }
+
+  // 3) ON 조건: 고습·결로 우려
+  if (condensationRisk || nightOverHumid || inp.rh_in >= 82.0 || inp.latent_excess) {
+    const humCause = condensationRisk
+      ? `결로 위험(RH ${inp.rh_in.toFixed(0)}%)`
+      : `고습 상태(RH ${inp.rh_in.toFixed(0)}%)`;
+    return {
+      on: true,
+      modeLabel: 'ON (결로·정체 완화)',
+      reason: `${humCause} → 공기 정체 해소 및 엽면 결로 예방을 위해 교반 가동`,
+    };
+  }
+
+  // 4) ON 조건: 난방·제습 설비 연동
+  if (boilerOn || modeCode === 'Mode C' || (heatPumpOn && (inp.rh_in >= 75.0 || finalVentPct < 15.0))) {
+    const equipLabel = boilerOn
+      ? '온수 난방 가동'
+      : modeCode === 'Mode C'
+        ? '제습 난방(Mode C)'
+        : '제습 공조 연동';
+    return {
+      on: true,
+      modeLabel: 'ON (난방·제습 균일화)',
+      reason: `${equipLabel} 연동 → 실내 온·습도 편차 완화 및 결로 예방 순환 가동`,
+    };
+  }
+
+  // 5) ON 조건: 밀폐·보온 시간대 (야간, 동절기 주간, 환기창 폐쇄/미세개방)
+  const isWinterDayEnclosed = !inp.is_night && inp.t_out < 12.0 && finalVentPct < 15.0;
+  if (inp.is_night || isWinterDayEnclosed || finalVentPct < 15.0) {
+    const periodLabel = inp.is_night
+      ? '야간 밀폐·보온'
+      : isWinterDayEnclosed
+        ? `동절기 저온 보온(외기 ${inp.t_out.toFixed(1)}°C)`
+        : `천창 밀폐·미세개방(${finalVentPct.toFixed(1)}%)`;
+    return {
+      on: true,
+      modeLabel: 'ON (보온·균일 교반)',
+      reason: `${periodLabel} 시간대 → 온실 내 상하·수평 온습도 편차 완화 가동`,
+    };
+  }
+
+  // 6) ON 조건: 광합성·CO2 시비 시간대 (주간 중·소 환기 시 엽면 경계층 완화)
+  const co2Val = inp.co2_in > 0 ? inp.co2_in : 400;
+  if (!inp.is_night && finalVentPct < 35.0 && (inp.rad > 100.0 || co2Val >= 450)) {
+    return {
+      on: true,
+      modeLabel: 'ON (경계층 완화)',
+      reason: `광합성·CO₂ 시비(일사 ${inp.rad.toFixed(0)}W/m² · ${Math.round(co2Val)}ppm) → 엽면 경계층 완화 가동`,
+    };
+  }
+
+  return {
+    on: false,
+    modeLabel: 'OFF (대기)',
+    reason: `적정 환기·온습도 균형(${finalVentPct.toFixed(1)}%) → 불필요 전력 절감 대기`,
+  };
 }
 
 // ============================================================================
@@ -1050,11 +1179,22 @@ export function simulateStep(
     coolingDehumidifyMode = 'STANDBY_0W';
   }
 
+  const circulationFan = resolveCirculationFanState({
+    inp,
+    vpdKpa: inProps.vpd_kpa,
+    finalVentPct,
+    modeCode,
+    heatPumpOn,
+    boilerOn,
+    condensationRisk,
+    nightOverHumid,
+  });
+
   const advisoryMessage =
     `[권고:${rLayer1.code}-${rLayer2.code}-${rLayer3.code}] ` +
     `천창 ${finalVentPct.toFixed(1)}% (풍하 ${ventLeewardPos.toFixed(1)}%/풍상 ${ventWindwardPos.toFixed(1)}%), ` +
     `스크린1 ${screen1Pct.toFixed(0)}% / 스크린2 ${screen2Pct.toFixed(1)}%, ` +
-    `포그=${fogActive ? 'ON' : 'OFF'}, 보일러=${boilerOn ? 'ON' : 'OFF'}, ` +
+    `포그=${fogActive ? 'ON' : 'OFF'}, 순환팬=${circulationFan.on ? 'ON' : 'OFF'}, 보일러=${boilerOn ? 'ON' : 'OFF'}, ` +
     `냉방/제습=${heatPumpOn ? 'ON' : 'OFF'}(${coolingDehumidifyMode})`;
 
   const actuators: ActuatorStatusSummary = {
@@ -1243,7 +1383,9 @@ export function simulateStep(
       vent_windward_pos: ventWindwardPos,
       ach,
       fog_active: fogActive,
-      circulation_fan_on: modeCode === 'Mode A' || modeCode === 'Mode C' || boilerOn,
+      circulation_fan_on: circulationFan.on,
+      circulation_fan_mode: circulationFan.modeLabel,
+      circulation_fan_reason: circulationFan.reason,
       screen_arbitration_note: screenArbitrationNote,
       advisory_message: advisoryMessage,
     },
@@ -1310,8 +1452,9 @@ export function evaluateAutoOperatingFlags(
   const enthalpyFavorable = hOut.total < hIn.total;
   const canDehumidify = outProps.x < inProps.x;
 
-  // 1) 강우 (R): 외기 고습(>= 88%) + 저일사(<= 500 W/m²) 조건
-  const autoRaining = inp.rh_out >= 88.0 && inp.rad <= 500.0;
+  // 1) 강우 (R): 강우량 계측(>0 mm) 또는 외기 고습(>= 88%) + 저일사(<= 500 W/m²) 조건
+  const rainfallMm = inp.rainfall_mm ?? 0;
+  const autoRaining = rainfallMm > 0 || (inp.rh_out >= 88.0 && inp.rad <= 500.0);
 
   // 2) 야간 (P8~P3): 9P 야간 구간(P8, P9, P1, P2) 또는 일사량 10 W/m² 이하
   const autoNight = Boolean(periodIsNight) || inp.rad <= 10.0;
@@ -1431,9 +1574,14 @@ export function toggleOperatingFlag(
   flag: OperatingFlagKey,
   checked: boolean
 ): SyncedOperatingFlagsResult {
-  const autoFlags = evaluateAutoOperatingFlags(inp, periodIsNight, {
-    is_raining: inp.is_raining,
-    is_night: inp.is_night,
+  let workingInput = inp;
+  if (flag === 'is_raining' && !checked && (inp.rainfall_mm ?? 0) > 0) {
+    workingInput = { ...inp, rainfall_mm: 0 };
+  }
+
+  const autoFlags = evaluateAutoOperatingFlags(workingInput, periodIsNight, {
+    is_raining: workingInput.is_raining,
+    is_night: workingInput.is_night,
   });
 
   const nextOverrides: OperatingFlagOverrideMap = { ...overrides };
@@ -1451,7 +1599,7 @@ export function toggleOperatingFlag(
     }
   }
 
-  return syncOperatingFlags(inp, periodIsNight, nextOverrides);
+  return syncOperatingFlags(workingInput, periodIsNight, nextOverrides);
 }
 
 export type PaiStatusLevel = 'optimal' | 'moderate' | 'warning';

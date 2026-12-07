@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { EnvInput, SimulationOutput } from '../engine/enthalpyEngine';
 import { NightRhSafetyStatus } from '../engine/dailyStrategy';
+import { CirculationFanHelpButton } from './CirculationFanHelpButton';
 import {
   HvacActuatorCalibJson,
   MASTER_SCHEMA_VERSION,
@@ -382,14 +383,41 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
                 : 'bg-slate-50 border-slate-200 text-slate-500'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <span className="text-[11px]">순환 팬</span>
-              <Fan className="w-3.5 h-3.5" />
+            <div className="flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 text-[11px]">
+                <span>순환 팬</span>
+                <CirculationFanHelpButton
+                  fanOn={report.circulation_fan_on}
+                  fanMode={report.circulation_fan_mode}
+                  fanReason={report.circulation_fan_reason}
+                />
+              </span>
+              <Fan className="w-3.5 h-3.5 shrink-0" />
             </div>
             <div className="font-mono font-bold mt-0.5">
               {report.circulation_fan_on ? 'ON (교반)' : 'OFF'}
             </div>
           </div>
+        </div>
+
+        <div
+          className={`text-[11px] rounded px-2.5 py-1.5 border flex items-start gap-1.5 break-keep ${
+            report.circulation_fan_on
+              ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
+              : 'bg-slate-50 border-slate-200 text-slate-600'
+          }`}
+        >
+          <Fan
+            className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+              report.circulation_fan_on ? 'text-emerald-600' : 'text-slate-400'
+            }`}
+          />
+          <span>
+            <strong className="font-semibold">
+              순환팬 {report.circulation_fan_on ? 'ON' : 'OFF'}:
+            </strong>{' '}
+            {report.circulation_fan_reason}
+          </span>
         </div>
       </div>
 

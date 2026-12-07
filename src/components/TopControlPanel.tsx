@@ -431,6 +431,87 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             unit="W/m²"
             onChange={(v) => onChangeInput({ rad: v, ppfd: Math.round(v * 1.75) })}
           />
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-slate-700">
+                현재 풍속 <span className="font-mono text-[11px] text-slate-400">wind_speed</span>
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-slate-900">
+                {input.wind_speed.toFixed(1)} m/s
+                <span
+                  className={`ml-1.5 text-[10.5px] font-semibold ${
+                    input.wind_speed >= 15
+                      ? 'text-rose-700'
+                      : input.leeward_wind || input.wind_speed >= 10
+                        ? 'text-amber-700'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {input.wind_speed >= 15
+                    ? '(강풍 W)'
+                    : input.leeward_wind || input.wind_speed >= 10
+                      ? '(맞바람 L)'
+                      : '(정상)'}
+                </span>
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-baseline justify-between gap-2">
+                <label className="text-xs font-medium text-slate-700 truncate">
+                  강우량 <span className="font-mono text-[11px] text-slate-400">rainfall_mm</span>
+                </label>
+                <div className="flex items-baseline gap-1 shrink-0">
+                  <input
+                    type="number"
+                    value={Number((input.rainfall_mm ?? 0).toFixed(1))}
+                    min={0}
+                    max={30}
+                    step={0.5}
+                    onChange={(e) => {
+                      const parsed = parseFloat(e.target.value);
+                      if (!Number.isNaN(parsed)) {
+                        onChangeInput({
+                          rainfall_mm: Number(Math.max(0, Math.min(30, parsed)).toFixed(1)),
+                        });
+                      }
+                    }}
+                    aria-label="강우량 (mm)"
+                    className="w-16 text-right font-mono text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 focus:outline-none focus:border-blue-600 tabular-nums"
+                  />
+                  <span className="font-mono text-[11px] text-slate-500 w-9">mm</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={30}
+                step={0.5}
+                value={input.rainfall_mm ?? 0}
+                onChange={(e) => onChangeInput({ rainfall_mm: parseFloat(e.target.value) })}
+                aria-label="강우량 슬라이더"
+                className="w-full h-1.5 bg-slate-200 rounded-lg cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-slate-500">강우 상태 (R 연동)</span>
+                <span
+                  className={`font-mono font-semibold tabular-nums ${
+                    input.is_raining ? 'text-blue-700' : 'text-slate-600'
+                  }`}
+                >
+                  {input.is_raining
+                    ? (input.rainfall_mm ?? 0) > 0
+                      ? `강우 감지 (${(input.rainfall_mm ?? 0).toFixed(1)} mm · 천창 0%)`
+                      : flagStatuses.is_raining === 'manual_forced'
+                        ? '강우 수동 적용 (R · 0.0 mm)'
+                        : '강우 감지 (고습·저일사 · R)'
+                    : flagStatuses.is_raining === 'manual_released'
+                      ? '강우 해제 (0.0 mm · 수동)'
+                      : '강우 없음 (0.0 mm)'}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* 그룹 3: 9S-9P 목표 및 풍속 */}
@@ -635,6 +716,8 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
         selectedStageId={selectedStageId}
         selectedPeriodId={selectedPeriodId}
         altitudeM={input.altitude_m}
+        currentTIn={input.t_in}
+        currentRhIn={input.rh_in}
         strategy={strategy}
         savedStrategies={savedStrategies}
         strategyLinked={strategyLinked}
