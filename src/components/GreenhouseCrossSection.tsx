@@ -616,6 +616,24 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
           <span className="font-mono font-bold">{report.circulation_fan_on ? 'ON' : 'OFF'}</span>
         </div>
       </div>
+      {(report.delta_t > 0 || report.fog_active || report.cooling_stage !== 'IDLE') && (
+        <div
+          className={`text-[11px] rounded px-2.5 py-1.5 border break-keep ${
+            report.cooling_stage === 'STAGE2_HEATPUMP_AND_FOG'
+              ? 'bg-blue-50/75 border-blue-200 text-blue-950'
+              : report.cooling_stage === 'STAGE1_FOG_PRIORITY' ||
+                  report.cooling_stage === 'STAGE1_HYSTERESIS_HOLD'
+                ? 'bg-cyan-50/75 border-cyan-200 text-cyan-950'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+          }`}
+        >
+          <span className="font-semibold">
+            2단계 냉각 (ΔT {report.delta_t >= 0 ? '+' : ''}
+            {report.delta_t.toFixed(1)}°C / ΔT_fog {report.delta_t_fog.toFixed(1)}°C):
+          </span>{' '}
+          {report.cooling_stage_reason}
+        </div>
+      )}
       <div
         className={`text-[11px] rounded px-2.5 py-1.5 border break-keep ${
           report.circulation_fan_on

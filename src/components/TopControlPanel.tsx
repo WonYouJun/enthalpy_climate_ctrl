@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { Play, Pause, StepForward, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   CladdingTypeId,
+  CoolingStageStatus,
+  DEFAULT_DELTA_T_FOG_C,
   DynamicLspBreakdown,
   EnvInput,
   FlagControlStatus,
@@ -29,6 +31,8 @@ interface TopControlPanelProps {
   ppfdTarget: number;
   lightJudgmentLabel: string;
   lightTargetStatus: LightTargetStatus;
+  coolingStage: CoolingStageStatus;
+  coolingStageLabel: string;
   customBaseLsp: number | null;
   flagStatuses: OperatingFlagStatusMap;
   selectedStageId: string;
@@ -163,6 +167,8 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   ppfdTarget,
   lightJudgmentLabel,
   lightTargetStatus,
+  coolingStage,
+  coolingStageLabel,
   customBaseLsp,
   flagStatuses,
   selectedStageId,
@@ -211,6 +217,10 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
     input.ppfd_target !== undefined && Number.isFinite(input.ppfd_target)
       ? Math.round(Math.max(0, Math.min(1800, input.ppfd_target)))
       : ppfdTarget ?? calcDefaultPpfdTarget(selectedStageId, selectedPeriodId);
+  const resolvedDeltaTFog = Number(
+    Math.max(0.5, Math.min(6.0, input.delta_t_fog ?? DEFAULT_DELTA_T_FOG_C)).toFixed(1)
+  );
+  const currentDeltaT = Number((input.t_in - input.t_target).toFixed(1));
 
   const handleSelectCladding = (claddingId: CladdingTypeId) => {
     const profile = GREENHOUSE_CLADDING_PROFILES[claddingId];
@@ -888,7 +898,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
       {/* 접이식 고급 물리 및 보고서 확장 파라미터 */}
       {showAdvanced && (
         <div className="mt-4 pt-4 border-t border-slate-200 space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <SliderControl
               label="설치 고도 (해발)"
               code="altitude_m"
@@ -950,6 +960,49 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
               unit="%p"
               onChange={(v) => onChangeInput({ max_vent_step_pct: v })}
             />
+            <div className="flex flex-col gap-1">
+              <SliderControl
+                label="포그 전담 온도차"
+                code="ΔT_fog"
+                value={resolvedDeltaTFog}
+                min={0.5}
+                max={6.0}
+                step={0.5}
+                unit="°C"
+                onChange={(v) => onChangeInput({ delta_t_fog: v })}
+              />
+              <div className="flex items-center justify-between text-[10.5px] text-slate-500">
+                <span>복귀 히스테리시스 +0.5°C (재가동 ≥ {(resolvedDeltaTFog + 0.5).toFixed(1)}°C)</span>
+                {resolvedDeltaTFog !== DEFAULT_DELTA_T_FOG_C && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeInput({ delta_t_fog: DEFAULT_DELTA_T_FOG_C })}
+                    className="font-medium text-blue-600 hover:text-blue-700 cursor-pointer shrink-0 ml-1"
+                  >
+                    기본 2.0°C
+                  </button>
+                )}
+              </div>
+            </div>
+            <div
+              className={`border rounded-md px-2.5 py-2 flex flex-col justify-between gap-1 text-[11px] ${
+                coolingStage === 'STAGE2_HEATPUMP_AND_FOG'
+                  ? 'bg-blue-50/80 border-blue-200 text-blue-950'
+                  : coolingStage === 'STAGE1_FOG_PRIORITY' || coolingStage === 'STAGE1_HYSTERESIS_HOLD'
+                    ? 'bg-cyan-50/80 border-cyan-200 text-cyan-950'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-semibold">2단계 냉각 판정</span>
+                <span className="font-mono font-bold tabular-nums">
+                  ΔT {currentDeltaT >= 0 ? '+' : ''}{currentDeltaT.toFixed(1)}°C / {resolvedDeltaTFog.toFixed(1)}°C
+                </span>
+              </div>
+              <div className="text-[10.5px] font-medium truncate" title={coolingStageLabel}>
+                {coolingStageLabel}
+              </div>
+            </div>
             <div className="flex flex-col justify-between gap-2">
               <FlagCheckbox
                 label="맞바람 비대칭 환기 (L)"

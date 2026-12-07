@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useCallback, useRef, type MouseEvent } from 'react';
 import {
+  DEFAULT_DELTA_T_FOG_C,
   DynamicLspBreakdown,
   EnvInput,
   OperatingFlagKey,
@@ -13,6 +14,7 @@ import {
   calcDynamicLsp,
   calcNaturalAndTotalPpfd,
   calcPollenViabilityIndex,
+  resolveNextCoolingLatch,
   simulateStep,
   solveRhFromVpdKpa,
   solveVpdFromTempRhKpa,
@@ -134,6 +136,8 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
     cladding_type: 'venlo_glass',
     supplemental_light_on: false,
     supplemental_light_ppfd: 150,
+    delta_t_fog: DEFAULT_DELTA_T_FOG_C,
+    cooling_stage_off_latch: false,
     rh_target: resolvedRhTarget,
     ppfd_target: resolvedPpfdTarget,
     ...scenario.input,
@@ -280,8 +284,9 @@ export default function App() {
         vpdMaxKpa: pviSummary.vpdMaxKpa,
         pviScore: pviSummary.pviScore,
         highTempHours10d: pviSummary.highTempHours10d,
+        hvacManualForced: sim.flagStatuses.hvac_cooling_active === 'manual_forced',
       }),
-    [sim.input, sim.selectedStageId, sim.selectedPeriodId, pviSummary]
+    [sim.input, sim.selectedStageId, sim.selectedPeriodId, sim.flagStatuses.hvac_cooling_active, pviSummary]
   );
   const activeTrajectoryPoint = useMemo(
     () => dailyTrajectory.find((p) => p.periodId === sim.selectedPeriodId),
@@ -337,9 +342,13 @@ export default function App() {
         rh_target: nextTargetRh,
         ppfd_target: nextTargetPpfd,
       };
-      const patched = strategyLinked
+      const patchedRaw = strategyLinked
         ? applyStrategyTargetToInput(basePatched, stageId, periodId, activeStrategy, null)
         : withAutoDynamicLsp(basePatched, stageId, periodId, { customBaseLsp: null });
+      const patched: EnvInput = {
+        ...patchedRaw,
+        cooling_stage_off_latch: resolveNextCoolingLatch(prev.input, patchedRaw),
+      };
       const preSynced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
       const withPpfd = withAutoSyncedPpfd(preSynced.nextInput, stageId, periodId);
       const synced = syncOperatingFlags(withPpfd, period.is_night, prev.flagOverrides);
@@ -469,7 +478,7 @@ export default function App() {
         patch.dynamic_lsp !== undefined ||
         patch.co2_in !== undefined;
 
-      const withTargets =
+      const withTargetsRaw =
         strategyLinked && !isDirectTargetOverride
           ? applyStrategyTargetToInput(
               rawMerged,
@@ -489,6 +498,10 @@ export default function App() {
                 : null,
               customBaseLsp: prev.customBaseLsp,
             });
+      const withTargets: EnvInput = {
+        ...withTargetsRaw,
+        cooling_stage_off_latch: resolveNextCoolingLatch(prev.input, withTargetsRaw),
+      };
 
       let nextOverrides = prev.flagOverrides;
       if (patch.rainfall_mm !== undefined) {
@@ -594,6 +607,7 @@ export default function App() {
       const stepRes = simulateStep(prev.input, {
         stageId: prev.selectedStageId,
         periodId: prev.selectedPeriodId,
+        hvacManualForced: prev.flagStatuses.hvac_cooling_active === 'manual_forced',
       });
       const nextMinute = prev.cycleMinute + 1;
 
@@ -651,7 +665,7 @@ export default function App() {
         t_leaf: nextTLeaf,
         prev_vent_pct: stepRes.layer3.roof_vent_pct,
       };
-      const steppedInput = strategyLinked
+      const steppedInputRaw = strategyLinked
         ? applyStrategyTargetToInput(
             rawSteppedInput,
             prev.selectedStageId,
@@ -662,6 +676,10 @@ export default function App() {
         : withAutoDynamicLsp(rawSteppedInput, prev.selectedStageId, prev.selectedPeriodId, {
             customBaseLsp: prev.customBaseLsp,
           });
+      const steppedInput: EnvInput = {
+        ...steppedInputRaw,
+        cooling_stage_off_latch: resolveNextCoolingLatch(prev.input, steppedInputRaw),
+      };
       const isNight = getPeriodIsNight(prev.selectedPeriodId);
       const preSynced = syncOperatingFlags(steppedInput, isNight, prev.flagOverrides);
       const withPpfd = withAutoSyncedPpfd(
@@ -700,12 +718,16 @@ export default function App() {
             ? periodId
             : prev.selectedPeriodId;
         const merged = syncTargetRhVpd({ ...prev.input, ...patch }, patch);
-        const withLsp = withAutoDynamicLsp(merged, nextStage, nextPeriod, {
+        const withLspRaw = withAutoDynamicLsp(merged, nextStage, nextPeriod, {
           strategyBaseLsp: strategyLinked
             ? getStrategyBaseLsp(nextStage, nextPeriod, activeStrategy, merged)
             : null,
           customBaseLsp: prev.customBaseLsp,
         });
+        const withLsp: EnvInput = {
+          ...withLspRaw,
+          cooling_stage_off_latch: resolveNextCoolingLatch(prev.input, withLspRaw),
+        };
         const isNight = getPeriodIsNight(nextPeriod);
         const preSynced = syncOperatingFlags(withLsp, isNight, prev.flagOverrides);
         const finalInput =
@@ -796,6 +818,8 @@ export default function App() {
           ppfdTarget={result.report.ppfd_target}
           lightJudgmentLabel={result.report.light_judgment_label}
           lightTargetStatus={result.report.light_target_status}
+          coolingStage={result.report.cooling_stage}
+          coolingStageLabel={result.report.cooling_stage_label}
           customBaseLsp={sim.customBaseLsp}
           flagStatuses={sim.flagStatuses}
           selectedStageId={sim.selectedStageId}

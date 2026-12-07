@@ -421,6 +421,33 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
         </div>
 
         <div
+          className={`text-[11px] rounded px-2.5 py-2 border space-y-1 break-keep ${
+            report.cooling_stage === 'STAGE2_HEATPUMP_AND_FOG'
+              ? 'bg-blue-50/75 border-blue-200 text-blue-950'
+              : report.cooling_stage === 'STAGE1_FOG_PRIORITY' ||
+                  report.cooling_stage === 'STAGE1_HYSTERESIS_HOLD'
+                ? 'bg-cyan-50/75 border-cyan-200 text-cyan-950'
+                : 'bg-slate-50 border-slate-200 text-slate-700'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+            <span className="font-semibold">
+              2단계 냉각 분담 ({report.cooling_stage_label})
+            </span>
+            <span className="font-mono font-bold tabular-nums">
+              ΔT {report.delta_t >= 0 ? '+' : ''}
+              {report.delta_t.toFixed(1)}°C · ΔT_fog {report.delta_t_fog.toFixed(1)}°C (복귀 +
+              {report.cooling_hysteresis_c.toFixed(1)}°C)
+            </span>
+          </div>
+          <div>{report.cooling_stage_reason}</div>
+          <div className="pt-0.5 border-t border-current/15 text-[10.5px] opacity-90">
+            <strong className="font-semibold">고압 포그 {report.fog_active ? 'ON' : 'OFF'}:</strong>{' '}
+            {report.fog_status_reason}
+          </div>
+        </div>
+
+        <div
           className={`text-[11px] rounded px-2.5 py-1.5 border flex items-start gap-1.5 break-keep ${
             report.circulation_fan_on
               ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'

@@ -101,6 +101,33 @@ export interface EnvInput {
   supplemental_light_on?: boolean;
   /** 보광등 광량 (μmol/m²/s, 기본 150) */
   supplemental_light_ppfd?: number;
+  /** 2단계 냉각 분기: 포그 전담 온도차 ΔT_fog (°C, 기본값 2.0) */
+  delta_t_fog?: number;
+  /** 2단계 냉각 → 포그 전환 후 복귀 히스테리시스(+0.5°C) 유지 래치 */
+  cooling_stage_off_latch?: boolean;
+}
+
+export const DEFAULT_DELTA_T_FOG_C = 2.0;
+export const COOLING_RECOVERY_HYSTERESIS_C = 0.5;
+
+export function resolveNextCoolingLatch(
+  prevInput: Pick<EnvInput, 't_in' | 't_target' | 'delta_t_fog' | 'cooling_stage_off_latch'>,
+  nextInput: Pick<EnvInput, 't_in' | 't_target' | 'delta_t_fog'>
+): boolean {
+  const deltaTFog = roundTo(
+    Math.max(
+      0.5,
+      Math.min(6.0, nextInput.delta_t_fog ?? prevInput.delta_t_fog ?? DEFAULT_DELTA_T_FOG_C)
+    ),
+    1
+  );
+  const prevDeltaT = roundTo(prevInput.t_in - prevInput.t_target, 2);
+  const nextDeltaT = roundTo(nextInput.t_in - nextInput.t_target, 2);
+  if (nextDeltaT <= 0) return false;
+  if (nextDeltaT >= roundTo(deltaTFog + COOLING_RECOVERY_HYSTERESIS_C, 2)) return false;
+  if (prevInput.cooling_stage_off_latch) return true;
+  if (prevDeltaT > deltaTFog && nextDeltaT <= deltaTFog) return true;
+  return false;
 }
 
 export const CLADDING_PAR_TRANSMITTANCE: Record<CladdingTypeId, number> = {
@@ -728,6 +755,7 @@ export interface SimulateStepContext {
   vpdMaxKpa?: number;
   pviScore?: number;
   highTempHours10d?: number;
+  hvacManualForced?: boolean;
 }
 
 export type LightTargetStatus =
@@ -737,6 +765,13 @@ export type LightTargetStatus =
   | 'OVER_LSP'
   | 'NIGHT_STANDBY'
   | 'NIGHT_SUPPLEMENTAL';
+
+export type CoolingStageStatus =
+  | 'IDLE'
+  | 'DEHUM_ONLY'
+  | 'STAGE1_FOG_PRIORITY'
+  | 'STAGE1_HYSTERESIS_HOLD'
+  | 'STAGE2_HEATPUMP_AND_FOG';
 
 export interface ReportMappingResult {
   layer1_code: string;
@@ -753,6 +788,14 @@ export interface ReportMappingResult {
   vent_windward_pos: number;
   ach: number;
   fog_active: boolean;
+  fog_rh_limit: number;
+  fog_status_reason: string;
+  delta_t: number;
+  delta_t_fog: number;
+  cooling_hysteresis_c: number;
+  cooling_stage: CoolingStageStatus;
+  cooling_stage_label: string;
+  cooling_stage_reason: string;
   circulation_fan_on: boolean;
   circulation_fan_mode: string;
   circulation_fan_reason: string;
@@ -1209,13 +1252,104 @@ export function simulateStep(
         : `강풍 W(≥${wt.windInterlockThresholdMs.toFixed(1)} m/s · ${wt.shortLabel}) 천창 0% 전폐`;
 
   const nightOverHumid = inp.is_night && (inProps.x > targetProps.x || inp.latent_excess);
+  const deltaTFog = roundTo(
+    Math.max(0.5, Math.min(6.0, inp.delta_t_fog ?? DEFAULT_DELTA_T_FOG_C)),
+    1
+  );
+  const coolingHysteresisC = COOLING_RECOVERY_HYSTERESIS_C;
+  const deltaT = roundTo(inp.t_in - inp.t_target, 2);
+  const coolingReengageDeltaT = roundTo(deltaTFog + coolingHysteresisC, 2);
+
   const needHeating =
     inp.t_in < inp.t_target - 0.5 ||
     (inp.t_in < inp.t_target && deltaH > 0) ||
     (tLeaf < inp.t_target - 1.5 && deltaH > 0);
+  const needTempCooling = !needHeating && deltaT > 0.0;
   const needCoolingOrDehum =
-    !needHeating && (inp.t_in > inp.t_target || inProps.x > targetProps.x);
-  const mechCoolAllowed = Boolean(inp.hvac_cooling_active || inp.allow_mechanical_cooling);
+    !needHeating && (deltaT > 0.0 || inProps.x > targetProps.x);
+
+  const stage2CoolingHysteresisHold = Boolean(
+    inp.cooling_stage_off_latch && deltaT > deltaTFog && deltaT < coolingReengageDeltaT
+  );
+  const stage2HeatPumpCooling =
+    needTempCooling && deltaT > deltaTFog && !stage2CoolingHysteresisHold;
+
+  const hvacForcedActive =
+    context?.hvacManualForced !== undefined
+      ? Boolean(context.hvacManualForced)
+      : Boolean(inp.hvac_cooling_active);
+  const mechCoolAllowed = Boolean(hvacForcedActive || inp.allow_mechanical_cooling);
+
+  // 고압 포그(fog_active): 야간·결로·강우 시 무조건 차단 + 상대습도 상한/잠열 초과 시 과습 방지 제한
+  const fogRhLimit = roundTo(Math.min(78.0, Math.max(74.0, rhTarget + 6.0)), 1);
+  const dryOrHighVpd =
+    inProps.vpd_kpa > Math.max(1.2, inp.vpd_target + 0.15) || inProps.x < targetProps.x * 0.95;
+  const fogEligibleState =
+    rLayer1.code === 'AC-03' ||
+    rLayer1.code === 'AC-04' ||
+    rLayer1.code === 'AC-11' ||
+    rLayer1.code === 'AC-13' ||
+    inProps.vpd_kpa > 1.2;
+  const fogDemand = (needTempCooling && deltaT > 0.1) || dryOrHighVpd || fogEligibleState;
+  const fogHumidityBlocked =
+    inp.latent_excess || inp.rh_in >= fogRhLimit || inProps.vpd_kpa < 0.85;
+
+  const fogActive =
+    !inp.is_night &&
+    !condensationRisk &&
+    !inp.is_raining &&
+    !fogHumidityBlocked &&
+    fogDemand;
+
+  let fogStatusReason = '포그 가동 요구 없음 (적온·균형 상태)';
+  if (inp.is_night) {
+    fogStatusReason = '야간 시간대 → 결로·과습 방지를 위해 포그 정지';
+  } else if (inp.is_raining) {
+    fogStatusReason = '강우(R) 감지 → 과습·결로 방지를 위해 포그 정지';
+  } else if (condensationRisk) {
+    fogStatusReason = `결로 위험(여유 ${roundTo(dewMarginC, 2)}°C < 1.5°C) → 포그 차단`;
+  } else if (inp.latent_excess) {
+    fogStatusReason = '잠열 상한 초과(latent_excess) → 과습 방지 포그 제한';
+  } else if (inp.rh_in >= fogRhLimit) {
+    fogStatusReason = `상대습도 ${inp.rh_in.toFixed(0)}% ≥ 상한 ${fogRhLimit.toFixed(1)}% → 과습 방지 포그 제한`;
+  } else if (inProps.vpd_kpa < 0.85) {
+    fogStatusReason = `저VPD(${inProps.vpd_kpa.toFixed(2)} kPa < 0.85) → 기화 여력 부족으로 포그 제한`;
+  } else if (fogActive) {
+    fogStatusReason = `기화 냉각 가동 (RH ${inp.rh_in.toFixed(0)}% < 상한 ${fogRhLimit.toFixed(1)}% · VPD ${inProps.vpd_kpa.toFixed(2)} kPa)`;
+  }
+
+  let coolingStage: CoolingStageStatus = 'IDLE';
+  let coolingStageLabel = needHeating ? '난방·보온 구간' : '목표 균형 대기';
+  let coolingStageReason = `ΔT ${deltaT >= 0 ? '+' : ''}${deltaT.toFixed(1)}°C (ΔT_fog 기준 ${deltaTFog.toFixed(1)}°C) · 냉각 비활성`;
+
+  if (needTempCooling && stage2HeatPumpCooling) {
+    coolingStage = 'STAGE2_HEATPUMP_AND_FOG';
+    coolingStageLabel = '2단계: 히트펌프 병행 냉각';
+    const fogTag = fogActive
+      ? '고압 포그 병행 ON'
+      : fogHumidityBlocked
+        ? `고습(RH ${inp.rh_in.toFixed(0)}%)으로 포그 제한`
+        : inp.is_raining
+          ? '강우 중 포그 정지'
+          : inp.is_night
+            ? '야간 포그 정지'
+            : '포그 대기';
+    coolingStageReason = `ΔT > ΔT_fog로 히트펌프 병행 냉각 중 (현재 ΔT +${deltaT.toFixed(1)}°C > ${deltaTFog.toFixed(1)}°C · ${fogTag})`;
+  } else if (needTempCooling && stage2CoolingHysteresisHold) {
+    coolingStage = 'STAGE1_HYSTERESIS_HOLD';
+    coolingStageLabel = '1단계: 히스테리시스 포그 유지';
+    coolingStageReason = `ΔT ≤ ΔT_fog 도달로 히트펌프 OFF·포그 전환 유지 (현재 ΔT +${deltaT.toFixed(1)}°C, 복귀 히스테리시스 +${coolingHysteresisC.toFixed(1)}°C 적용 → 재가동 ≥ +${coolingReengageDeltaT.toFixed(1)}°C)`;
+  } else if (needTempCooling) {
+    coolingStage = 'STAGE1_FOG_PRIORITY';
+    coolingStageLabel = '1단계: 포그·환기 전담 냉각';
+    coolingStageReason = `ΔT ≤ ΔT_fog 도달로 히트펌프 OFF·포그 전환 (현재 ΔT +${deltaT.toFixed(1)}°C ≤ ${deltaTFog.toFixed(1)}°C · 남은 0~${deltaTFog.toFixed(1)}°C ${
+      fogActive ? '고압 포그·환기/스크린 제어' : '환기·스크린 제어 (포그 제한)'
+    })`;
+  } else if (!needHeating && inProps.x > targetProps.x) {
+    coolingStage = 'DEHUM_ONLY';
+    coolingStageLabel = '잠열 배습 모드';
+    coolingStageReason = `온도 편차 ΔT ${deltaT >= 0 ? '+' : ''}${deltaT.toFixed(1)}°C ≤ 0°C · 잠열 배습 제어 (ΔT_fog ${deltaTFog.toFixed(1)}°C)`;
+  }
 
   let mode = '';
   let modeCode: 'Mode A' | 'Mode B' | 'Mode C' | 'Mode D' = 'Mode A';
@@ -1245,12 +1379,21 @@ export function simulateStep(
       heatPumpMode = 'HEATING';
       modeReason = `천창 인터락(${interlockCauseLabel}) 자연환기 분리 · 저온 승온 요구(t_in ${inp.t_in.toFixed(1)}°C < 목표 ${inp.t_target.toFixed(1)}°C, 엽온 ${tLeaf.toFixed(1)}°C, Δh +${roundTo(Math.max(0, deltaH), 1)} kJ/kg) → 온수 난방 + 히트펌프 난방 가동`;
     } else if (needCoolingOrDehum) {
-      mode = 'Mode B (인터락 능동 냉각·응축 제습)';
       modeCode = 'Mode B';
       boilerOn = false;
-      heatPumpOn = true;
-      heatPumpMode = 'COOLING_DEHUMIDIFY';
-      modeReason = `천창 인터락(${interlockCauseLabel})으로 자연환기 냉각·배기 불가 → 인터락 능동 제어 전환: 히트펌프(냉각/제습) 가동 + 스크린 2 연동`;
+      if (needTempCooling) {
+        heatPumpOn = stage2HeatPumpCooling || hvacForcedActive;
+        heatPumpMode = heatPumpOn ? 'COOLING_DEHUMIDIFY' : 'OFF';
+        mode = heatPumpOn
+          ? 'Mode B (인터락 2단계 히트펌프 병행 냉각)'
+          : 'Mode B (인터락 1단계 포그·스크린 냉각)';
+        modeReason = `천창 인터락(${interlockCauseLabel}) · ${coolingStageReason}`;
+      } else {
+        heatPumpOn = true;
+        heatPumpMode = 'DEHUMIDIFY';
+        mode = 'Mode B (인터락 능동 응축 제습)';
+        modeReason = `천창 인터락(${interlockCauseLabel})으로 자연환기 배기 불가 → 히트펌프(응축 제습) 가동 + 스크린 2 연동`;
+      }
     } else {
       mode = inp.is_night ? 'Mode D (인터락 야간 보온 유지)' : 'Mode D (인터락 온도 유지·보온)';
       modeCode = 'Mode D';
@@ -1296,21 +1439,41 @@ export function simulateStep(
     boilerOn = inp.t_in < inp.t_target - 1.0;
     modeReason = `야간 보온 시간대(과습 없음) → 천창 0% 밀폐·스크린 2 전개${boilerOn ? ' + 야간 온도 하한 보일러 가온' : ''}`;
   } else if (enthalpyFavorable && canDehumidify && needCoolingOrDehum) {
-    mode = 'Mode A (자연환기 냉각·제습)';
-    modeCode = 'Mode A';
-    heatPumpOn = false;
-    heatPumpMode = 'OFF';
-    boilerOn = false;
-    modeReason = `안전 기상(!R/!W) · h_out(${roundTo(hOut.total, 1)}) < h_in(${roundTo(hIn.total, 1)}) · x_out < x_in 충족 → 히트펌프 OFF, 천창 자연환기`;
+    if (needTempCooling && (stage2HeatPumpCooling || hvacForcedActive)) {
+      mode = 'Mode B (2단계 히트펌프 병행 냉각)';
+      modeCode = 'Mode B';
+      heatPumpOn = true;
+      heatPumpMode = 'COOLING_DEHUMIDIFY';
+      boilerOn = false;
+      modeReason = `${coolingStageReason} · 외기 유리(h_out < h_in) 조건이나 초과 편차 해소를 위해 히트펌프 병행 가동`;
+    } else {
+      mode = needTempCooling ? 'Mode A (1단계 자연환기·포그 냉각)' : 'Mode A (자연환기 냉각·제습)';
+      modeCode = 'Mode A';
+      heatPumpOn = false;
+      heatPumpMode = 'OFF';
+      boilerOn = false;
+      modeReason = needTempCooling
+        ? `안전 기상(!R/!W) · h_out(${roundTo(hOut.total, 1)}) < h_in(${roundTo(hIn.total, 1)}) · ${coolingStageReason}`
+        : `안전 기상(!R/!W) · h_out(${roundTo(hOut.total, 1)}) < h_in(${roundTo(hIn.total, 1)}) · x_out < x_in 충족 → 히트펌프 OFF, 천창 자연환기`;
+    }
   } else if (needCoolingOrDehum) {
-    mode = 'Mode B (고온다습/Muggy 공조 냉방·응축 제습)';
     modeCode = 'Mode B';
-    heatPumpOn = mechCoolAllowed;
-    heatPumpMode = heatPumpOn ? 'COOLING_DEHUMIDIFY' : 'OFF';
     boilerOn = false;
-    modeReason = !enthalpyFavorable || !canDehumidify
-      ? `외기 불리(${!enthalpyFavorable ? 'h_out ≥ h_in' : 'x_out ≥ x_in'}) → 천창 0~5% 최소 유지 + ${heatPumpOn ? '기계 냉방·응축 제습' : '자연환기·차광 우선(칠러 보류)'}`
-      : '고온·과습 대응 대기/최소 환기 유지';
+    if (needTempCooling) {
+      heatPumpOn = stage2HeatPumpCooling || hvacForcedActive;
+      heatPumpMode = heatPumpOn ? 'COOLING_DEHUMIDIFY' : 'OFF';
+      mode = heatPumpOn
+        ? 'Mode B (고온다습/2단계 히트펌프 병행 냉각)'
+        : 'Mode B (1단계 포그·차광 냉각)';
+      modeReason = `외기 불리(${!enthalpyFavorable ? 'h_out ≥ h_in' : 'x_out ≥ x_in'}) · ${coolingStageReason}`;
+    } else {
+      heatPumpOn = mechCoolAllowed;
+      heatPumpMode = heatPumpOn ? 'DEHUMIDIFY' : 'OFF';
+      mode = 'Mode B (고온다습/Muggy 공조 냉방·응축 제습)';
+      modeReason = !enthalpyFavorable || !canDehumidify
+        ? `외기 불리(${!enthalpyFavorable ? 'h_out ≥ h_in' : 'x_out ≥ x_in'}) → 천창 0~5% 최소 유지 + ${heatPumpOn ? '기계 냉방·응축 제습' : '자연환기·차광 우선(칠러 보류)'}`
+        : '고온·과습 대응 대기/최소 환기 유지';
+    }
   } else {
     mode = 'Mode D (목표 균형 · 보온 대기)';
     modeCode = 'Mode D';
@@ -1459,10 +1622,10 @@ export function simulateStep(
     rawVentPct = 0.0;
   } else if (windCaution) {
     safetyCap =
-      heatPumpOn || inp.hvac_cooling_active
+      heatPumpOn || hvacForcedActive
         ? Math.min(5.0, wt.windCautionVentCapPct)
         : wt.windCautionVentCapPct;
-  } else if (heatPumpOn || inp.hvac_cooling_active) {
+  } else if (heatPumpOn || hvacForcedActive) {
     safetyCap = 5.0;
   } else if (modeCode === 'Mode C') {
     safetyCap = canDehumidify ? 5.0 : 0.0;
@@ -1499,33 +1662,16 @@ export function simulateStep(
   const rLayer2 = resolveReportLayer2(screen1Pct, screen2Pct);
   const rLayer3 = resolveReportLayer3(inp);
 
-  // 고압 포그(fog_active): AC-03, AC-04(h_out >= h_in 밀폐 복합), AC-11, AC-13 등 고온·건조/적온·건조에서 동작
-  // 단, 야간(is_night), 결로 위험(condensation_risk), 강우(is_raining) 시 무조건 비활성화
-  const dryOrHighVpd =
-    inProps.vpd_kpa > Math.max(1.2, inp.vpd_target + 0.15) || inProps.x < targetProps.x * 0.95;
-  const fogEligibleState =
-    rLayer1.code === 'AC-03' ||
-    rLayer1.code === 'AC-04' ||
-    rLayer1.code === 'AC-11' ||
-    rLayer1.code === 'AC-13' ||
-    inProps.vpd_kpa > 1.2;
-
-  const fogActive =
-    !inp.is_night &&
-    !condensationRisk &&
-    !inp.is_raining &&
-    inp.rh_in < 80.0 &&
-    dryOrHighVpd &&
-    fogEligibleState;
-
   let actuatorPriority = 2;
   let actuatorPriorityLabel = '2순위: 천창 자연환기 (Free Cooling)';
   if (heatPumpOn && boilerOn) {
     actuatorPriority = 5;
     actuatorPriorityLabel = '5순위: 온수 난방 + 히트펌프 제습 (저온·강우/다습 대응)';
-  } else if (heatPumpOn || (inp.hvac_cooling_active && needCoolingOrDehum)) {
+  } else if (heatPumpOn || (hvacForcedActive && needCoolingOrDehum)) {
     actuatorPriority = 5;
-    actuatorPriorityLabel = '5순위: 기계식 냉방/제습 (최후 수단)';
+    actuatorPriorityLabel = fogActive
+      ? '5순위: 2단계 히트펌프 냉각 + 고압 포그 병행'
+      : '5순위: 기계식 냉방/제습 (최후 수단)';
   } else if (fogActive) {
     actuatorPriority = 4;
     actuatorPriorityLabel = '4순위: 고압 포그 등엔탈피 단열냉각';
@@ -1846,6 +1992,14 @@ export function simulateStep(
       vent_windward_pos: ventWindwardPos,
       ach,
       fog_active: fogActive,
+      fog_rh_limit: fogRhLimit,
+      fog_status_reason: fogStatusReason,
+      delta_t: deltaT,
+      delta_t_fog: deltaTFog,
+      cooling_hysteresis_c: coolingHysteresisC,
+      cooling_stage: coolingStage,
+      cooling_stage_label: coolingStageLabel,
+      cooling_stage_reason: coolingStageReason,
       circulation_fan_on: circulationFan.on,
       circulation_fan_mode: circulationFan.modeLabel,
       circulation_fan_reason: circulationFan.reason,
@@ -1952,14 +2106,17 @@ export function evaluateAutoOperatingFlags(
   // 6) 기계공조 강제: 주간에 외기 환기 불리(h_out >= h_in & x_out >= x_in) + 고온·과습 축적 또는 강우 전폐 중 비상 고온·고습
   const effectiveRaining = resolvedContext?.is_raining ?? autoRaining;
   const effectiveNight = resolvedContext?.is_night ?? autoNight;
+  const deltaTFog = Math.max(0.5, Math.min(6.0, inp.delta_t_fog ?? DEFAULT_DELTA_T_FOG_C));
   const autoHvac =
     (!effectiveNight &&
       !enthalpyFavorable &&
       !canDehumidify &&
-      inp.t_in >= inp.t_target + 3.5 &&
+      inp.t_in >= inp.t_target + Math.max(3.5, deltaTFog + 0.5) &&
       inp.rh_in >= 75.0 &&
       inProps.x > targetProps.x * 1.2) ||
-    (effectiveRaining && inp.t_in >= inp.t_target + 5.0 && inp.rh_in >= 85.0);
+    (effectiveRaining &&
+      inp.t_in >= inp.t_target + Math.max(5.0, deltaTFog + 0.5) &&
+      inp.rh_in >= 85.0);
 
   return {
     is_raining: autoRaining,
