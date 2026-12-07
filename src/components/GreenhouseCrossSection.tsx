@@ -123,62 +123,81 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
           )}
 
           {/* 외기 풍향/풍속 유선 및 텍스트 (stroke 상속 방지를 위해 텍스트와 유선 분리) */}
-          {input.wind_speed >= 2.0 && (
-            <g>
-              <text
-                x="12"
-                y="92"
-                stroke="none"
-                textRendering="geometricPrecision"
-                style={{
-                  fontFamily: '"Plus Jakarta Sans", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-                fontSize="12"
-                fontWeight="700"
-                fill={
-                  input.wind_speed >= 15
-                    ? input.is_night
-                      ? '#fca5a5'
-                      : '#b91c1c'
-                    : input.is_night
-                      ? '#e0f2fe'
-                      : layer1.severe_weather
-                        ? '#0c4a6e'
-                        : '#0369a1'
-                }
-              >
-                풍속 {input.wind_speed.toFixed(1)} m/s
-                {input.leeward_wind && (
-                  <tspan x="12" dy="14" fontSize="10.5" fontWeight="700">
-                    (맞바람 L)
-                  </tspan>
-                )}
-              </text>
-              <g
-                stroke={input.wind_speed >= 15 ? '#dc2626' : '#0284c7'}
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                fill="none"
-                opacity="0.8"
-              >
-                <path
-                  d={
-                    input.leeward_wind
-                      ? 'M 12 120 Q 34 114 56 120'
-                      : 'M 12 108 Q 34 102 56 108'
-                  }
-                />
-                <path
-                  d={
-                    input.leeward_wind
-                      ? 'M 10 133 Q 36 127 62 133'
-                      : 'M 10 122 Q 36 116 62 122'
-                  }
-                />
+          {input.wind_speed >= 2.0 && (() => {
+            const wt = report.wind_thresholds;
+            const isInterlockWind = layer1.high_wind || input.wind_speed >= wt.windInterlockThresholdMs;
+            const isCautionWind =
+              layer1.wind_caution || (!isInterlockWind && input.wind_speed >= wt.windCautionThresholdMs);
+            const isLeewardLabel =
+              !isInterlockWind && (input.leeward_wind || input.wind_speed >= wt.leewardThresholdMs);
+            const hasSubLabel = isInterlockWind || isCautionWind || isLeewardLabel;
+            const subLabelText = isInterlockWind
+              ? '(강풍 전폐 W)'
+              : isCautionWind
+                ? `(주의 ≤${wt.windCautionVentCapPct}% · L)`
+                : '(맞바람 L)';
+            const textFill = isInterlockWind
+              ? input.is_night
+                ? '#fca5a5'
+                : '#b91c1c'
+              : isCautionWind
+                ? input.is_night
+                  ? '#fde68a'
+                  : '#b45309'
+                : input.is_night
+                  ? '#e0f2fe'
+                  : layer1.severe_weather
+                    ? '#0c4a6e'
+                    : '#0369a1';
+            const waveStroke = isInterlockWind ? '#dc2626' : isCautionWind ? '#d97706' : '#0284c7';
+
+            return (
+              <g>
+                <text
+                  x="12"
+                  y="92"
+                  stroke="none"
+                  textRendering="geometricPrecision"
+                  style={{
+                    fontFamily: '"Plus Jakarta Sans", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                  fontSize="12"
+                  fontWeight="700"
+                  fill={textFill}
+                >
+                  풍속 {input.wind_speed.toFixed(1)} m/s
+                  {hasSubLabel && (
+                    <tspan x="12" dy="14" fontSize="10.5" fontWeight="700">
+                      {subLabelText}
+                    </tspan>
+                  )}
+                </text>
+                <g
+                  stroke={waveStroke}
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  fill="none"
+                  opacity="0.8"
+                >
+                  <path
+                    d={
+                      hasSubLabel
+                        ? 'M 12 120 Q 34 114 56 120'
+                        : 'M 12 108 Q 34 102 56 108'
+                    }
+                  />
+                  <path
+                    d={
+                      hasSubLabel
+                        ? 'M 10 133 Q 36 127 62 133'
+                        : 'M 10 122 Q 36 116 62 122'
+                    }
+                  />
+                </g>
               </g>
-            </g>
-          )}
+            );
+          })()}
 
           {/* 지반 */}
           <rect x="0" y="305" width="460" height="50" fill="#cbd5e1" />

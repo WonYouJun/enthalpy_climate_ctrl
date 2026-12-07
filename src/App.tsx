@@ -77,6 +77,7 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
   const withDefaults: EnvInput = {
     zone_id: 'Z-TX-01',
     week_no: 14,
+    cladding_type: 'venlo_glass',
     ...scenario.input,
   };
   const withLsp = withAutoDynamicLsp(

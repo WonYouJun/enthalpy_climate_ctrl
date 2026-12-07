@@ -83,6 +83,111 @@ export interface EnvInput {
   tr_index?: number;
   /** [v4.8.1 통일 지표] 8주 순광합성 적산 (mol CO2/m² 또는 g/m², 구 cum_p_n_8w 대체) */
   cum_pn_8w?: number;
+  /** 온실 피복재 유형 (Priva·Hoogendoorn 표준 풍속 기준 자동 세팅) */
+  cladding_type?: CladdingTypeId;
+  /** 맞바람 전환 풍속 임계값 (m/s) */
+  leeward_wind_threshold_ms?: number;
+  /** 강풍 1단계 주의 풍속 임계값 (m/s, 천창 개도 상한 제한) */
+  wind_caution_threshold_ms?: number;
+  /** 강풍 1단계 주의 시 최대 천창 개도 상한 (%) */
+  wind_caution_vent_cap_pct?: number;
+  /** 강풍 인터락 풍속 임계값 (m/s, 천창 0% 긴급 전폐) */
+  wind_interlock_threshold_ms?: number;
+}
+
+export type CladdingTypeId = 'venlo_glass' | 'po_pe_film' | 'pc_lightweight';
+
+export interface CladdingWindProfile {
+  id: CladdingTypeId;
+  label: string;
+  shortLabel: string;
+  leewardThresholdMs: number;
+  windCautionThresholdMs: number;
+  windCautionVentCapPct: number;
+  windInterlockThresholdMs: number;
+}
+
+export const GREENHOUSE_CLADDING_PROFILES: Record<CladdingTypeId, CladdingWindProfile> = {
+  venlo_glass: {
+    id: 'venlo_glass',
+    label: '고투과 투명유리 (Venlo)',
+    shortLabel: '투명유리',
+    leewardThresholdMs: 5.0,
+    windCautionThresholdMs: 8.0,
+    windCautionVentCapPct: 20,
+    windInterlockThresholdMs: 12.0,
+  },
+  po_pe_film: {
+    id: 'po_pe_film',
+    label: '연동 비닐온실 (PO/PE)',
+    shortLabel: '비닐온실',
+    leewardThresholdMs: 4.0,
+    windCautionThresholdMs: 6.0,
+    windCautionVentCapPct: 15,
+    windInterlockThresholdMs: 9.0,
+  },
+  pc_lightweight: {
+    id: 'pc_lightweight',
+    label: '폴리카보네이트 / 경량 온실',
+    shortLabel: 'PC/경량',
+    leewardThresholdMs: 4.5,
+    windCautionThresholdMs: 7.0,
+    windCautionVentCapPct: 15,
+    windInterlockThresholdMs: 10.0,
+  },
+};
+
+export interface ResolvedWindThresholds extends CladdingWindProfile {
+  isCustomized: boolean;
+}
+
+export function resolveWindThresholds(
+  inp: Pick<
+    EnvInput,
+    | 'cladding_type'
+    | 'leeward_wind_threshold_ms'
+    | 'wind_caution_threshold_ms'
+    | 'wind_caution_vent_cap_pct'
+    | 'wind_interlock_threshold_ms'
+  >
+): ResolvedWindThresholds {
+  const claddingId: CladdingTypeId =
+    inp.cladding_type && GREENHOUSE_CLADDING_PROFILES[inp.cladding_type]
+      ? inp.cladding_type
+      : 'venlo_glass';
+  const base = GREENHOUSE_CLADDING_PROFILES[claddingId];
+
+  const leewardThresholdMs =
+    inp.leeward_wind_threshold_ms !== undefined && Number.isFinite(inp.leeward_wind_threshold_ms)
+      ? Math.max(0.5, inp.leeward_wind_threshold_ms)
+      : base.leewardThresholdMs;
+  const windCautionThresholdMs =
+    inp.wind_caution_threshold_ms !== undefined && Number.isFinite(inp.wind_caution_threshold_ms)
+      ? Math.max(0.5, inp.wind_caution_threshold_ms)
+      : base.windCautionThresholdMs;
+  const windCautionVentCapPct =
+    inp.wind_caution_vent_cap_pct !== undefined && Number.isFinite(inp.wind_caution_vent_cap_pct)
+      ? Math.max(5, Math.min(50, inp.wind_caution_vent_cap_pct))
+      : base.windCautionVentCapPct;
+  const windInterlockThresholdMs =
+    inp.wind_interlock_threshold_ms !== undefined && Number.isFinite(inp.wind_interlock_threshold_ms)
+      ? Math.max(1.0, inp.wind_interlock_threshold_ms)
+      : base.windInterlockThresholdMs;
+
+  const isCustomized =
+    Math.abs(leewardThresholdMs - base.leewardThresholdMs) > 0.05 ||
+    Math.abs(windCautionThresholdMs - base.windCautionThresholdMs) > 0.05 ||
+    Math.abs(windInterlockThresholdMs - base.windInterlockThresholdMs) > 0.05 ||
+    Math.abs(windCautionVentCapPct - base.windCautionVentCapPct) > 0.1;
+
+  return {
+    ...base,
+    leewardThresholdMs,
+    windCautionThresholdMs,
+    windCautionVentCapPct,
+    windInterlockThresholdMs,
+    isCustomized,
+  };
 }
 
 export interface Stage9SPreset {
@@ -546,6 +651,8 @@ export interface ReportMappingResult {
   circulation_fan_reason: string;
   interlock_control_note: string | null;
   screen_arbitration_note: string | null;
+  wind_thresholds: ResolvedWindThresholds;
+  wind_caution_cap_pct: number | null;
   advisory_message: string;
 }
 
@@ -596,6 +703,7 @@ export interface SimulationOutput {
     enthalpy_favorable: boolean;
     condensation_risk: boolean;
     high_wind: boolean;
+    wind_caution: boolean;
     severe_weather: boolean;
   };
   layer2: {
@@ -714,23 +822,37 @@ function resolveReportLayer2(screen1Pct: number, screen2Pct: number): { code: 'P
 }
 
 function resolveReportLayer3(inp: EnvInput): { code: string; label: string } {
+  const wt = resolveWindThresholds(inp);
   const r = inp.is_raining;
-  const w = inp.wind_speed >= 15.0;
-  const l = inp.leeward_wind;
+  const w = inp.wind_speed >= wt.windInterlockThresholdMs;
+  const w1 = !w && inp.wind_speed >= wt.windCautionThresholdMs;
+  const l = inp.leeward_wind || (!w && inp.wind_speed >= wt.leewardThresholdMs);
   const s = inp.rad_spike || (inp.rad > 900 && !inp.rad_spike_released);
 
-  if (!r && !w && !l && !s) return { code: 'N', label: 'N (Normal) 정상 기상' };
+  if (!r && !w && !w1 && !l && !s) return { code: 'N', label: 'N (Normal) 정상 기상' };
   let code = '';
   if (r) code += 'R';
   if (w) code += 'W';
-  if (l && !w) code += 'L';
+  else if (w1) code += 'W1';
+  if (l && !w && !w1) code += 'L';
   if (s) code += 'S';
   if (!code) code = 'N';
 
   if (r) return { code, label: `${code} (R 최우선: 강우 천창 0% 긴급 전폐)` };
-  if (w) return { code, label: `${code} (W 우선: 강풍 15% 상한 및 텐션 유지)` };
+  if (w) {
+    return {
+      code,
+      label: `${code} (W 강풍 인터락: ≥${wt.windInterlockThresholdMs.toFixed(1)} m/s 천창 0% 긴급 전폐)`,
+    };
+  }
+  if (w1) {
+    return {
+      code,
+      label: `${code} (강풍 1단계 주의: ≥${wt.windCautionThresholdMs.toFixed(1)} m/s 개도 ≤${wt.windCautionVentCapPct}% · 풍하측 우선)`,
+    };
+  }
   if (l && s) return { code: 'S/L', label: 'S/L (맞바람 풍하측 배기 + 차광 동시)' };
-  if (l) return { code: 'L', label: 'L (Leeward: 풍상측 폐쇄·풍하측 벤츄리 배기)' };
+  if (l) return { code: 'L', label: `L (Leeward ≥${wt.leewardThresholdMs.toFixed(1)} m/s: 풍상측 제한·풍하측 배기)` };
   return { code: 'S', label: 'S (Spike: 일사 급증 피드포워드 차광)' };
 }
 
@@ -824,7 +946,16 @@ export function resolveCirculationFanState(params: {
   }
 
   // 5) ON 조건: 난방·제습 설비 연동
-  if (boilerOn || modeCode === 'Mode C' || (heatPumpOn && (inp.rh_in >= 75.0 || finalVentPct < 15.0 || inp.is_raining || inp.wind_speed >= 15.0))) {
+  const wtForFan = resolveWindThresholds(inp);
+  if (
+    boilerOn ||
+    modeCode === 'Mode C' ||
+    (heatPumpOn &&
+      (inp.rh_in >= 75.0 ||
+        finalVentPct < 15.0 ||
+        inp.is_raining ||
+        inp.wind_speed >= wtForFan.windInterlockThresholdMs))
+  ) {
     const equipLabel = boilerOn
       ? heatPumpOn
         ? '온수 난방·히트펌프 연동'
@@ -908,12 +1039,15 @@ export function simulateStep(
   const canDehumidify = outProps.x < inProps.x;
   const enthalpyFavorable = hOut.total < hIn.total;
 
-  // 결로 위험(t_leaf - t_dew < 1.5°C) 및 강우(R) / 강풍(W) 분리 인터락
+  // 결로 위험(t_leaf - t_dew < 1.5°C) 및 피복재 기준 3단계 풍속(맞바람 L / 강풍 1단계 주의 / 강풍 인터락 W 0%)
+  const wt = resolveWindThresholds(inp);
   const tLeaf = inp.t_leaf !== null ? inp.t_leaf : inp.t_in - 1.0;
   const dewMarginC = tLeaf - inProps.t_dew;
   const condensationRisk = dewMarginC < 1.5;
-  const highWind = inp.wind_speed >= 15.0;
-  const severeWeather = inp.is_raining || highWind;
+  const windInterlock = inp.wind_speed >= wt.windInterlockThresholdMs;
+  const windCaution = !windInterlock && inp.wind_speed >= wt.windCautionThresholdMs;
+  const highWind = windInterlock;
+  const severeWeather = inp.is_raining || windInterlock;
 
   // 보고서 Layer 1 상태 코드(AC-01~AC-14) 선행 진단 (Layer 2 스크린 중재 및 포그 판정에 활용)
   const rLayer1 = resolveReportLayer1(
@@ -935,22 +1069,24 @@ export function simulateStep(
   if (inp.is_raining) {
     safetyOverrides.push('RAIN_EMERGENCY_CLOSE_0PCT');
   }
-  if (highWind) {
-    safetyOverrides.push('HIGH_WIND_CAP_15PCT');
+  if (windInterlock) {
+    safetyOverrides.push('HIGH_WIND_EMERGENCY_CLOSE_0PCT');
+  } else if (windCaution) {
+    safetyOverrides.push(`WIND_CAUTION_CAP_${wt.windCautionVentCapPct}PCT`);
   }
   if (condensationRisk) {
     safetyOverrides.push('CONDENSATION_RISK_DEHUM_HEAT');
   }
 
   // 야간 과습(x_in > x_target 또는 latent_excess) 시 Mode D 밀폐 차단 -> Mode C 제습 난방 분기
-  // 천창 인터락(강우 R · 강풍 W)으로 자연환기 개도가 닫힘/제한된 경우, 자연환기 전제와 분리된 인터락 전용 능동 제어 경로로 분기한다.
-  const ventInterlocked = inp.is_raining || highWind;
+  // 천창 인터락(강우 R · 강풍 인터락 W)으로 자연환기 개도가 0% 전폐된 경우, 자연환기 전제와 분리된 인터락 전용 능동 제어 경로로 분기한다.
+  const ventInterlocked = inp.is_raining || windInterlock;
   const interlockCauseLabel =
-    inp.is_raining && highWind
-      ? '강우 R 0% 전폐 · 강풍 W 15% 제한'
+    inp.is_raining && windInterlock
+      ? `강우 R · 강풍 W(≥${wt.windInterlockThresholdMs.toFixed(1)} m/s) 천창 0% 전폐`
       : inp.is_raining
         ? '강우 R 천창 0% 전폐'
-        : `강풍 W 천창 ${highWind ? '15% 상한' : '제한'}`;
+        : `강풍 W(≥${wt.windInterlockThresholdMs.toFixed(1)} m/s · ${wt.shortLabel}) 천창 0% 전폐`;
 
   const nightOverHumid = inp.is_night && (inProps.x > targetProps.x || inp.latent_excess);
   const needHeating =
@@ -1167,22 +1303,25 @@ export function simulateStep(
     ? Math.max(0.0, Math.min(100.0, Math.max(0.0, (inProps.x - targetProps.x) * 10000.0)))
     : 0.0;
 
-  if (modeCode === 'Mode C' && canDehumidify && !inp.is_raining && (condensationRisk || nightOverHumid)) {
+  if (modeCode === 'Mode C' && canDehumidify && !ventInterlocked && (condensationRisk || nightOverHumid)) {
     latentReqPct = Math.max(latentReqPct, 3.0);
   }
 
   let rawVentPct = Math.max(sensibleReqPct, latentReqPct);
 
-  // 최우선 안전 상한 가드: 강우(R) 0.0% > Mode D 0.0% > 강풍(W) 15.0% > 기계공조 5.0% > Mode C 5.0%
+  // 최우선 안전 상한 가드: 강우(R)·강풍인터락(W) 0.0% > Mode D 0.0% > 강풍1단계주의(W1) 15~20% > 기계공조 5.0% > Mode C 5.0%
   let safetyCap = 100.0;
-  if (inp.is_raining) {
+  if (inp.is_raining || windInterlock) {
     safetyCap = 0.0;
     rawVentPct = 0.0;
   } else if (modeCode === 'Mode D') {
     safetyCap = 0.0;
     rawVentPct = 0.0;
-  } else if (highWind) {
-    safetyCap = heatPumpOn || inp.hvac_cooling_active ? 5.0 : 15.0;
+  } else if (windCaution) {
+    safetyCap =
+      heatPumpOn || inp.hvac_cooling_active
+        ? Math.min(5.0, wt.windCautionVentCapPct)
+        : wt.windCautionVentCapPct;
   } else if (heatPumpOn || inp.hvac_cooling_active) {
     safetyCap = 5.0;
   } else if (modeCode === 'Mode C') {
@@ -1204,15 +1343,17 @@ export function simulateStep(
     clampedVentPct = Math.max(floorPct, Math.min(safetyCap, clampedVentPct));
   }
 
-  // Rate Limit 적용 후에도 강우(R) 시 0.0% 초과 금지(즉시 긴급 전폐), 강풍(W) 시 safetyCap 상한 준수
-  let finalVentPct = inp.is_raining
-    ? 0.0
-    : applyRateLimit(clampedVentPct, inp.prev_vent_pct, inp.max_vent_step_pct);
+  // Rate Limit 적용 후에도 강우(R)·강풍인터락(W) 시 0.0% 즉시 긴급 전폐, 강풍1단계주의(W1) 시 safetyCap 상한 준수
+  let finalVentPct =
+    inp.is_raining || windInterlock
+      ? 0.0
+      : applyRateLimit(clampedVentPct, inp.prev_vent_pct, inp.max_vent_step_pct);
 
-  if (highWind) {
+  if (windCaution) {
     finalVentPct = Math.min(safetyCap, finalVentPct);
   }
-  const rateLimited = !inp.is_raining && Math.abs(finalVentPct - clampedVentPct) > 0.05;
+  const rateLimited =
+    !(inp.is_raining || windInterlock) && Math.abs(finalVentPct - clampedVentPct) > 0.05;
 
   // 보고서 확장 지표 계산 (Layer 2 P1~P4, Layer 3 코드, 포그, 각도, ACH)
   const rLayer2 = resolveReportLayer2(screen1Pct, screen2Pct);
@@ -1266,20 +1407,24 @@ export function simulateStep(
       ? Math.max(0, Math.min(100, ((hIn.total - hTarget.total) / Math.max(inp.p_band_h, 0.5)) * 100.0))
       : 0;
 
-  const ventTargetAngle = inp.is_raining
-    ? 0.0
-    : roundTo((finalVentPct / 100.0) * inp.vent_max_angle, 1);
+  const ventTargetAngle =
+    inp.is_raining || windInterlock
+      ? 0.0
+      : roundTo((finalVentPct / 100.0) * inp.vent_max_angle, 1);
 
-  const ventLeewardPos = inp.is_raining ? 0.0 : finalVentPct;
-  const ventWindwardPos = inp.is_raining
-    ? 0.0
-    : highWind
-      ? roundTo(finalVentPct * 0.35, 1)
-      : inp.leeward_wind
+  const isLeewardActive = windCaution || inp.leeward_wind || inp.wind_speed >= wt.leewardThresholdMs;
+  const ventLeewardPos = inp.is_raining || windInterlock ? 0.0 : finalVentPct;
+  const ventWindwardPos =
+    inp.is_raining || windInterlock
+      ? 0.0
+      : isLeewardActive
         ? roundTo(finalVentPct * 0.25, 1)
         : finalVentPct;
 
-  const ach = inp.is_raining ? 0.0 : roundTo((finalVentPct / 100.0) * (6.0 + inp.wind_speed * 2.4), 1);
+  const ach =
+    inp.is_raining || windInterlock
+      ? 0.0
+      : roundTo((finalVentPct / 100.0) * (6.0 + inp.wind_speed * 2.4), 1);
 
   // 일일 누적광량 DLI (mol/m²/d): 입력값 우선, 미입력 시 PPFD(또는 일사량*1.75) 기준 10시간 환산 추정
   const estPpfd = inp.ppfd !== null ? inp.ppfd : inp.rad * 1.75;
@@ -1308,7 +1453,7 @@ export function simulateStep(
   } else if (fogActive) {
     coolingDehumidifyMode = 'ADIABATIC_FOG_COOLING';
   } else if (finalVentPct > 0) {
-    coolingDehumidifyMode = inp.leeward_wind ? 'NATURAL_VENT_LEEWARD_ONLY' : 'NATURAL_VENT_EXHAUST';
+    coolingDehumidifyMode = isLeewardActive ? 'NATURAL_VENT_LEEWARD_ONLY' : 'NATURAL_VENT_EXHAUST';
   } else if (modeCode === 'Mode B' && needCoolingOrDehum && !mechCoolAllowed) {
     coolingDehumidifyMode = 'VENT_FIRST_DEFER_CHILLER';
   } else {
@@ -1494,6 +1639,7 @@ export function simulateStep(
       enthalpy_favorable: enthalpyFavorable,
       condensation_risk: condensationRisk,
       high_wind: highWind,
+      wind_caution: windCaution,
       severe_weather: severeWeather,
     },
     layer2: {
@@ -1540,6 +1686,8 @@ export function simulateStep(
       circulation_fan_reason: circulationFan.reason,
       interlock_control_note: interlockControlNote,
       screen_arbitration_note: screenArbitrationNote,
+      wind_thresholds: wt,
+      wind_caution_cap_pct: windCaution ? wt.windCautionVentCapPct : null,
       advisory_message: advisoryMessage,
     },
     data_dictionary: dataDictionary,
@@ -1616,8 +1764,9 @@ export function evaluateAutoOperatingFlags(
   const autoLatentExcess =
     (inProps.x > targetProps.x * 1.03 && inp.rh_in >= 80.0) || condensationRisk;
 
-  // 4) 맞바람 비대칭 환기 (L): 강풍/편향 풍속(>= 10.0 m/s)
-  const autoLeewardWind = inp.wind_speed >= 10.0;
+  // 4) 맞바람 비대칭 환기 (L): 피복재별 맞바람 전환 풍속 이상
+  const wt = resolveWindThresholds(inp);
+  const autoLeewardWind = inp.wind_speed >= wt.leewardThresholdMs;
 
   // 5) 일사 급증 스파이크 (S): 일사 > 900 W/m² 또는 실측 PPFD가 동적 광포화점의 135% 초과
   const autoRadSpike =

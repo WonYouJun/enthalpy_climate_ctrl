@@ -1,4 +1,5 @@
 import {
+  CladdingTypeId,
   EnvInput,
   MASTER_SCHEMA_VERSION,
   PAI_OPTIMAL_RANGES,
@@ -12,6 +13,7 @@ import {
   calcLocalPressureHpa,
   calcPollinationActivityIndex,
   calcPollenViabilityIndex,
+  resolveWindThresholds,
   simulateStep,
   solveRhFromVpdKpa,
 } from './enthalpyEngine';
@@ -282,11 +284,15 @@ export interface HvacActuatorCalibJson {
   updated_at: string;
   site_calibration: {
     altitude_m: number;
+    cladding_type: CladdingTypeId;
   };
   vent_calibration: {
     p_band_h: number;
     vent_max_angle: number;
     max_vent_step_pct: number;
+    leeward_wind_threshold_ms: number;
+    wind_caution_threshold_ms: number;
+    wind_caution_vent_cap_pct: number;
     high_wind_threshold_ms: number;
     high_wind_vent_cap_pct: number;
     leeward_windward_ratio: number;
@@ -589,6 +595,7 @@ export function buildHvacActuatorCalibJson(
   input: EnvInput,
   timestamp?: string
 ): HvacActuatorCalibJson {
+  const wt = resolveWindThresholds(input);
   return {
     schema_version: MASTER_SCHEMA_VERSION,
     calib_module: 'hvac_actuator_calib',
@@ -596,15 +603,19 @@ export function buildHvacActuatorCalibJson(
     updated_at: timestamp ?? new Date().toISOString(),
     site_calibration: {
       altitude_m: input.altitude_m,
+      cladding_type: wt.id,
     },
     vent_calibration: {
       p_band_h: input.p_band_h,
       vent_max_angle: input.vent_max_angle,
       max_vent_step_pct: input.max_vent_step_pct,
-      high_wind_threshold_ms: 15.0,
-      high_wind_vent_cap_pct: 15.0,
+      leeward_wind_threshold_ms: wt.leewardThresholdMs,
+      wind_caution_threshold_ms: wt.windCautionThresholdMs,
+      wind_caution_vent_cap_pct: wt.windCautionVentCapPct,
+      high_wind_threshold_ms: wt.windInterlockThresholdMs,
+      high_wind_vent_cap_pct: 0.0,
       leeward_windward_ratio: 0.25,
-      high_wind_windward_ratio: 0.35,
+      high_wind_windward_ratio: 0.0,
       mode_a_min_vent_pct: 10.0,
       mode_a_micro_dehum_min_pct: 1.0,
     },
@@ -909,6 +920,9 @@ export function extractEnvPatchFromCalibJson(calib: Partial<HvacActuatorCalibJso
   if (calib.site_calibration?.altitude_m !== undefined) {
     patch.altitude_m = calib.site_calibration.altitude_m;
   }
+  if (calib.site_calibration?.cladding_type !== undefined) {
+    patch.cladding_type = calib.site_calibration.cladding_type;
+  }
   if (calib.vent_calibration?.p_band_h !== undefined) {
     patch.p_band_h = calib.vent_calibration.p_band_h;
   }
@@ -917,6 +931,18 @@ export function extractEnvPatchFromCalibJson(calib: Partial<HvacActuatorCalibJso
   }
   if (calib.vent_calibration?.max_vent_step_pct !== undefined) {
     patch.max_vent_step_pct = calib.vent_calibration.max_vent_step_pct;
+  }
+  if (calib.vent_calibration?.leeward_wind_threshold_ms !== undefined) {
+    patch.leeward_wind_threshold_ms = calib.vent_calibration.leeward_wind_threshold_ms;
+  }
+  if (calib.vent_calibration?.wind_caution_threshold_ms !== undefined) {
+    patch.wind_caution_threshold_ms = calib.vent_calibration.wind_caution_threshold_ms;
+  }
+  if (calib.vent_calibration?.wind_caution_vent_cap_pct !== undefined) {
+    patch.wind_caution_vent_cap_pct = calib.vent_calibration.wind_caution_vent_cap_pct;
+  }
+  if (calib.vent_calibration?.high_wind_threshold_ms !== undefined) {
+    patch.wind_interlock_threshold_ms = calib.vent_calibration.high_wind_threshold_ms;
   }
   if (calib.safety_and_policy?.allow_mechanical_cooling !== undefined) {
     patch.allow_mechanical_cooling = calib.safety_and_policy.allow_mechanical_cooling;

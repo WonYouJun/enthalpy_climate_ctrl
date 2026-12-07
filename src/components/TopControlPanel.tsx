@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
 import { Play, Pause, StepForward, RotateCcw, SlidersHorizontal, ChevronDown, ChevronUp } from 'lucide-react';
 import {
+  CladdingTypeId,
   DynamicLspBreakdown,
   EnvInput,
   FlagControlStatus,
+  GREENHOUSE_CLADDING_PROFILES,
   OperatingFlagKey,
   OperatingFlagStatusMap,
   SCENARIO_PRESETS,
   STAGES_9S,
   PERIODS_9P,
+  resolveWindThresholds,
   solveRhFromVpdKpa,
 } from '../engine/enthalpyEngine';
 import { DailyStrategyConfig, NightRhSafetyStatus } from '../engine/dailyStrategy';
@@ -176,6 +179,32 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   const [showAdvanced, setShowAdvanced] = useState(false);
   const currentStage = STAGES_9S.find((s) => s.id === selectedStageId) ?? STAGES_9S[7];
   const currentPeriod = PERIODS_9P.find((p) => p.id === selectedPeriodId) ?? PERIODS_9P[4];
+  const wt = resolveWindThresholds(input);
+  const isWindInterlock = input.wind_speed >= wt.windInterlockThresholdMs;
+  const isWindCaution = !isWindInterlock && input.wind_speed >= wt.windCautionThresholdMs;
+  const isLeewardActive =
+    !isWindInterlock && (input.leeward_wind || input.wind_speed >= wt.leewardThresholdMs);
+
+  const handleSelectCladding = (claddingId: CladdingTypeId) => {
+    const profile = GREENHOUSE_CLADDING_PROFILES[claddingId];
+    onChangeInput({
+      cladding_type: claddingId,
+      leeward_wind_threshold_ms: profile.leewardThresholdMs,
+      wind_caution_threshold_ms: profile.windCautionThresholdMs,
+      wind_caution_vent_cap_pct: profile.windCautionVentCapPct,
+      wind_interlock_threshold_ms: profile.windInterlockThresholdMs,
+    });
+  };
+
+  const handleResetWindThresholds = () => {
+    const profile = GREENHOUSE_CLADDING_PROFILES[wt.id];
+    onChangeInput({
+      leeward_wind_threshold_ms: profile.leewardThresholdMs,
+      wind_caution_threshold_ms: profile.windCautionThresholdMs,
+      wind_caution_vent_cap_pct: profile.windCautionVentCapPct,
+      wind_interlock_threshold_ms: profile.windInterlockThresholdMs,
+    });
+  };
 
   return (
     <section
@@ -252,6 +281,25 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
               {PERIODS_9P.map((pr) => (
                 <option key={pr.id} value={pr.id}>
                   {pr.label} ({pr.timeRange})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 온실 피복재 선택 */}
+          <div className="flex flex-col gap-0.5">
+            <label htmlFor="cladding-type-select" className="text-[11px] text-slate-500">
+              온실 피복재
+            </label>
+            <select
+              id="cladding-type-select"
+              value={wt.id}
+              onChange={(e) => handleSelectCladding(e.target.value as CladdingTypeId)}
+              className="text-xs font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-md px-2.5 py-1.5 focus:outline-none focus:border-blue-600"
+            >
+              {Object.values(GREENHOUSE_CLADDING_PROFILES).map((prof) => (
+                <option key={prof.id} value={prof.id}>
+                  {prof.label}
                 </option>
               ))}
             </select>
@@ -345,6 +393,15 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
           <span aria-hidden="true">·</span>
           <span className="font-mono text-slate-700">
             {input.zone_id ?? 'Z-TX-01'} / W{input.week_no ?? 14} / 목표 {input.t_target.toFixed(1)}°C / VPD {input.vpd_target.toFixed(2)} kPa / LSP {input.dynamic_lsp} μmol
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono text-slate-600">
+            피복재 {wt.shortLabel} (L {wt.leewardThresholdMs.toFixed(1)} · 주의 {wt.windCautionThresholdMs.toFixed(1)}[≤{wt.windCautionVentCapPct}%] · 인터락 {wt.windInterlockThresholdMs.toFixed(1)} m/s)
+            {wt.isCustomized && (
+              <span className="ml-1.5 px-1 py-0.5 text-[10px] font-sans font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded">
+                사용자 보정됨
+              </span>
+            )}
           </span>
         </div>
         <button
@@ -442,22 +499,26 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             unit="m/s"
             onChange={(v) => onChangeInput({ wind_speed: v })}
           />
-          <div className="flex items-center justify-between text-[11px] -mt-1.5">
-            <span className="text-slate-500">풍속 상태 (W/L 연동)</span>
+          <div className="flex items-center justify-between gap-2 text-[11px] -mt-1.5">
+            <span className="text-slate-500 shrink-0">풍속 상태 ({wt.shortLabel})</span>
             <span
-              className={`font-mono font-semibold tabular-nums ${
-                input.wind_speed >= 15
+              className={`font-mono font-semibold tabular-nums text-right ${
+                isWindInterlock
                   ? 'text-rose-700'
-                  : input.leeward_wind || input.wind_speed >= 10
+                  : isWindCaution
                     ? 'text-amber-700'
-                    : 'text-slate-600'
+                    : isLeewardActive
+                      ? 'text-sky-700'
+                      : 'text-slate-600'
               }`}
             >
-              {input.wind_speed >= 15
-                ? '강풍 감지 W 연동 (천창 ≤15%)'
-                : input.leeward_wind || input.wind_speed >= 10
-                  ? '맞바람 경계 L 연동 (≥10 m/s)'
-                  : '정상 기류 (<10 m/s)'}
+              {isWindInterlock
+                ? `강풍 인터락 W (≥${wt.windInterlockThresholdMs.toFixed(1)} · 천창 0%)`
+                : isWindCaution
+                  ? `강풍 1단계 주의 (≥${wt.windCautionThresholdMs.toFixed(1)} · ≤${wt.windCautionVentCapPct}%)`
+                  : isLeewardActive
+                    ? `맞바람 전환 L (≥${wt.leewardThresholdMs.toFixed(1)} m/s)`
+                    : `정상 기류 (<${wt.leewardThresholdMs.toFixed(1)} m/s)`}
             </span>
           </div>
 
@@ -583,22 +644,27 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             />
             <div
               className={`flex items-center justify-between gap-2 text-xs border rounded px-2.5 py-1.5 ${
-                input.wind_speed >= 15
+                isWindInterlock
                   ? 'bg-rose-50/80 border-rose-300 text-rose-900'
-                  : input.leeward_wind || input.wind_speed >= 10
-                    ? 'bg-amber-50/70 border-amber-300 text-amber-900'
-                    : 'bg-slate-50 border-slate-200 text-slate-600'
+                  : isWindCaution
+                    ? 'bg-amber-50/80 border-amber-300 text-amber-900'
+                    : isLeewardActive
+                      ? 'bg-sky-50/70 border-sky-300 text-sky-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-600'
               }`}
+              title={`${wt.label} · 맞바람 ${wt.leewardThresholdMs.toFixed(1)} / 강풍 주의 ${wt.windCautionThresholdMs.toFixed(1)} (≤${wt.windCautionVentCapPct}%) / 강풍 인터락 ${wt.windInterlockThresholdMs.toFixed(1)} m/s`}
             >
               <span className="font-medium truncate">
-                강풍 인터락 (W ≥15 m/s)
+                강풍 인터락 (W ≥{wt.windInterlockThresholdMs.toFixed(1)} · {wt.shortLabel})
               </span>
               <span className="font-mono text-[11px] font-semibold tabular-nums shrink-0">
-                {input.wind_speed >= 15
-                  ? `강풍 감지 W (${input.wind_speed.toFixed(1)} m/s)`
-                  : input.leeward_wind || input.wind_speed >= 10
-                    ? `맞바람 L (${input.wind_speed.toFixed(1)} m/s)`
-                    : `정상 (${input.wind_speed.toFixed(1)} m/s)`}
+                {isWindInterlock
+                  ? `전폐 0% W (${input.wind_speed.toFixed(1)} m/s)`
+                  : isWindCaution
+                    ? `주의 ≤${wt.windCautionVentCapPct}% (${input.wind_speed.toFixed(1)} m/s)`
+                    : isLeewardActive
+                      ? `맞바람 L (${input.wind_speed.toFixed(1)} m/s)`
+                      : `정상 (${input.wind_speed.toFixed(1)} m/s)`}
               </span>
             </div>
             <FlagCheckbox
@@ -660,81 +726,144 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
 
       {/* 접이식 고급 물리 및 보고서 확장 파라미터 */}
       {showAdvanced && (
-        <div className="mt-4 pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-          <SliderControl
-            label="설치 고도 (해발)"
-            code="altitude_m"
-            value={input.altitude_m}
-            min={0}
-            max={2500}
-            step={10}
-            unit="m"
-            onChange={(v) => onChangeInput({ altitude_m: v })}
-          />
-          <SliderControl
-            label="실측 PPFD"
-            code="ppfd"
-            value={input.ppfd ?? Math.round(input.rad * 1.75)}
-            min={0}
-            max={2200}
-            step={20}
-            unit="μmol"
-            onChange={(v) => onChangeInput({ ppfd: v })}
-          />
-          <SliderControl
-            label="실내 CO₂ 농도"
-            code="co2_in"
-            value={input.co2_in > 0 ? input.co2_in : 400}
-            min={300}
-            max={1300}
-            step={10}
-            unit="ppm"
-            onChange={(v) => onChangeInput({ co2_in: v })}
-          />
-          <div className="flex flex-col gap-1">
+        <div className="mt-4 pt-4 border-t border-slate-200 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
             <SliderControl
-              label="기준 광포화점"
-              code="Base_LSP"
-              value={dynamicLspBreakdown.baseLsp}
-              min={400}
-              max={1800}
-              step={50}
+              label="설치 고도 (해발)"
+              code="altitude_m"
+              value={input.altitude_m}
+              min={0}
+              max={2500}
+              step={10}
+              unit="m"
+              onChange={(v) => onChangeInput({ altitude_m: v })}
+            />
+            <SliderControl
+              label="실측 PPFD"
+              code="ppfd"
+              value={input.ppfd ?? Math.round(input.rad * 1.75)}
+              min={0}
+              max={2200}
+              step={20}
               unit="μmol"
-              onChange={(v) => onChangeBaseLsp(v)}
+              onChange={(v) => onChangeInput({ ppfd: v })}
             />
-            {customBaseLsp !== null && (
-              <button
-                type="button"
-                onClick={() => onChangeBaseLsp(null)}
-                className="self-end text-[10.5px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
-              >
-                9S·9P 기준값 복원
-              </button>
-            )}
+            <SliderControl
+              label="실내 CO₂ 농도"
+              code="co2_in"
+              value={input.co2_in > 0 ? input.co2_in : 400}
+              min={300}
+              max={1300}
+              step={10}
+              unit="ppm"
+              onChange={(v) => onChangeInput({ co2_in: v })}
+            />
+            <div className="flex flex-col gap-1">
+              <SliderControl
+                label="기준 광포화점"
+                code="Base_LSP"
+                value={dynamicLspBreakdown.baseLsp}
+                min={400}
+                max={1800}
+                step={50}
+                unit="μmol"
+                onChange={(v) => onChangeBaseLsp(v)}
+              />
+              {customBaseLsp !== null && (
+                <button
+                  type="button"
+                  onClick={() => onChangeBaseLsp(null)}
+                  className="self-end text-[10.5px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+                >
+                  9S·9P 기준값 복원
+                </button>
+              )}
+            </div>
+            <SliderControl
+              label="천창 변화율 제한"
+              code="max_vent_step"
+              value={input.max_vent_step_pct}
+              min={1}
+              max={30}
+              step={1}
+              unit="%p"
+              onChange={(v) => onChangeInput({ max_vent_step_pct: v })}
+            />
+            <div className="flex flex-col justify-between gap-2">
+              <FlagCheckbox
+                label="맞바람 비대칭 환기 (L)"
+                checked={input.leeward_wind}
+                status={flagStatuses.leeward_wind}
+                onToggle={(checked) => onToggleFlag('leeward_wind', checked)}
+              />
+              <FlagCheckbox
+                label="일사 급증 스파이크 (S)"
+                checked={input.rad_spike}
+                status={flagStatuses.rad_spike}
+                onToggle={(checked) => onToggleFlag('rad_spike', checked)}
+              />
+            </div>
           </div>
-          <SliderControl
-            label="천창 변화율 제한"
-            code="max_vent_step"
-            value={input.max_vent_step_pct}
-            min={1}
-            max={30}
-            step={1}
-            unit="%p"
-            onChange={(v) => onChangeInput({ max_vent_step_pct: v })}
-          />
-          <div className="flex flex-col justify-between gap-2">
-            <FlagCheckbox
-              label="맞바람 비대칭 환기 (L)"
-              checked={input.leeward_wind}
-              status={flagStatuses.leeward_wind}
-              onToggle={(checked) => onToggleFlag('leeward_wind', checked)}
-            />
-            <FlagCheckbox
-              label="일사 급증 스파이크 (S)"
-              checked={input.rad_spike}
-              status={flagStatuses.rad_spike}
-              onToggle={(checked) => onToggleFlag('rad_spike', checked)}
-            />
+
+          {/* 피복재 표준 3단계 풍속 임계값 수기 보정 영역 */}
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-slate-800">
+                  피복재 풍속 제어 임계값 ({wt.label})
+                </span>
+                {wt.isCustomized ? (
+                  <span className="px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded">
+                    사용자 보정됨
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-slate-500">
+                    표준 기준값 적용 중 (주의 상한 ≤{wt.windCautionVentCapPct}%)
+                  </span>
+                )}
+              </div>
+              {wt.isCustomized && (
+                <button
+                  type="button"
+                  onClick={handleResetWindThresholds}
+                  className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 bg-white border border-blue-200 hover:border-blue-300 rounded px-2 py-0.5 cursor-pointer"
+                >
+                  피복재 표준 복원
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <SliderControl
+                label="맞바람 전환 풍속 (L)"
+                code="v_leeward"
+                value={wt.leewardThresholdMs}
+                min={1}
+                max={12}
+                step={0.5}
+                unit="m/s"
+                onChange={(v) => onChangeInput({ leeward_wind_threshold_ms: v })}
+              />
+              <SliderControl
+                label={`강풍 1단계 주의 (상한 ${wt.windCautionVentCapPct}%)`}
+                code="v_caution"
+                value={wt.windCautionThresholdMs}
+                min={2}
+                max={18}
+                step={0.5}
+                unit="m/s"
+                onChange={(v) => onChangeInput({ wind_caution_threshold_ms: v })}
+              />
+              <SliderControl
+                label="강풍 인터락 풍속 (0% 전폐)"
+                code="v_interlock"
+                value={wt.windInterlockThresholdMs}
+                min={4}
+                max={25}
+                step={0.5}
+                unit="m/s"
+                onChange={(v) => onChangeInput({ wind_interlock_threshold_ms: v })}
+              />
+            </div>
           </div>
         </div>
       )}
