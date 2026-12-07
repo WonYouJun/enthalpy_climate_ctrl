@@ -41,6 +41,10 @@ export interface EnvInput {
   t_target: number;
   /** 9S-9P 목표 VPD (kPa) */
   vpd_target: number;
+  /** 9S-9P 목표 상대습도 (%, 미입력 시 t_target·vpd_target으로부터 역산) */
+  rh_target?: number;
+  /** 9S-9P 목표 PPFD (μmol/m²/s) */
+  ppfd_target?: number;
   /** 엽온 (°C, 미입력 시 t_in - 1.0 추정) - 표준코드: env_crop_temp */
   t_leaf: number | null;
   /** 실측 PPFD (umol/m²/s) */
@@ -596,6 +600,36 @@ export function solveRhFromVpdKpa(tempC: number, vpdTargetKpa: number): number {
   return Math.max(20.0, Math.min(98.0, rh));
 }
 
+/** 목표 온도와 목표 상대습도(%)로부터 목표 VPD(kPa) 산출 */
+export function solveVpdFromTempRhKpa(tempC: number, rhTargetPct: number): number {
+  const svpKpa = calcSvpHpa(tempC) / 10.0;
+  const rhClamped = Math.max(20.0, Math.min(98.0, rhTargetPct));
+  const vpd = svpKpa * (1.0 - rhClamped / 100.0);
+  return Math.max(0.2, Math.min(2.5, Math.round(vpd * 100) / 100));
+}
+
+export const PERIOD_PPFD_DAYLIGHT_SHAPE: Record<string, number> = {
+  P1: 0,
+  P2: 0,
+  P3: 0.45,
+  P4: 0.78,
+  P5: 1.0,
+  P6: 0.88,
+  P7: 0.50,
+  P8: 0,
+  P9: 0,
+};
+
+/** 9S 생육 단계 및 9P 일주기 구간 기준 기본 목표 PPFD (μmol/m²/s) 산출 */
+export function calcDefaultPpfdTarget(stageId: string, periodId: string): number {
+  const period = PERIODS_9P.find((p) => p.id === periodId) ?? PERIODS_9P[4];
+  if (period.is_night) return 0;
+  const stageFactor = STAGE_LSP_FACTORS[stageId] ?? 1.0;
+  const shape = PERIOD_PPFD_DAYLIGHT_SHAPE[period.id] ?? 0.7;
+  const raw = period.dynamic_lsp * shape * stageFactor;
+  return Math.round(Math.max(0, Math.min(1800, raw)) / 10) * 10;
+}
+
 /** 천창 개도율 변화율 제한(Rate Limit) 적용 */
 export function applyRateLimit(targetPct: number, prevPct: number, maxStep: number): number {
   const delta = targetPct - prevPct;
@@ -689,11 +723,20 @@ export interface SimulateStepContext {
   weekNo?: number;
   timestamp?: string;
   stageId?: string;
+  periodId?: string;
   tMeanC?: number;
   vpdMaxKpa?: number;
   pviScore?: number;
   highTempHours10d?: number;
 }
+
+export type LightTargetStatus =
+  | 'OPTIMAL'
+  | 'DEFICIT'
+  | 'OVER_TARGET'
+  | 'OVER_LSP'
+  | 'NIGHT_STANDBY'
+  | 'NIGHT_SUPPLEMENTAL';
 
 export interface ReportMappingResult {
   layer1_code: string;
@@ -719,6 +762,11 @@ export interface ReportMappingResult {
   wind_caution_cap_pct: number | null;
   ppfd_breakdown: PpfdBreakdown;
   effective_ppfd: number;
+  ppfd_target: number;
+  ppfd_delta: number;
+  ppfd_target_ratio_pct: number;
+  light_target_status: LightTargetStatus;
+  light_judgment_label: string;
   advisory_message: string;
 }
 
@@ -942,6 +990,7 @@ export function resolveCirculationFanState(params: {
   boilerOn: boolean;
   condensationRisk: boolean;
   nightOverHumid: boolean;
+  effectivePpfd?: number;
 }): CirculationFanDecision {
   const {
     inp,
@@ -952,6 +1001,7 @@ export function resolveCirculationFanState(params: {
     boilerOn,
     condensationRisk,
     nightOverHumid,
+    effectivePpfd,
   } = params;
 
   const highTempDryStress =
@@ -1051,9 +1101,10 @@ export function resolveCirculationFanState(params: {
     };
   }
 
-  // 6) ON 조건: 광합성·CO2 시비 시간대 (주간 중·소 환기 시 엽면 경계층 완화)
+  // 6) ON 조건: 광합성·CO2 시비 시간대 (주간 또는 보광등 가동 중 중·소 환기 시 엽면 경계층 완화)
   const co2Val = inp.co2_in > 0 ? inp.co2_in : 400;
-  if (!inp.is_night && finalVentPct < 35.0 && (inp.rad > 100.0 || co2Val >= 450)) {
+  const ppfdActive = (effectivePpfd ?? inp.ppfd ?? 0) >= 100.0;
+  if ((!inp.is_night || (Boolean(inp.supplemental_light_on) && ppfdActive)) && finalVentPct < 35.0 && (inp.rad > 100.0 || ppfdActive || co2Val >= 450)) {
     return {
       on: true,
       modeLabel: 'ON (경계층 완화)',
@@ -1082,7 +1133,10 @@ export function simulateStep(
   // Layer 1: 습공기 물성 및 현열·잠열 에너지 진단
   const inProps = calcHumidityRatio(inp.rh_in, inp.t_in, pLocal);
   const outProps = calcHumidityRatio(inp.rh_out, inp.t_out, pLocal);
-  const rhTarget = solveRhFromVpdKpa(inp.t_target, inp.vpd_target);
+  const rhTarget =
+    inp.rh_target !== undefined && Number.isFinite(inp.rh_target)
+      ? Math.max(20.0, Math.min(98.0, inp.rh_target))
+      : solveRhFromVpdKpa(inp.t_target, inp.vpd_target);
   const targetProps = calcHumidityRatio(rhTarget, inp.t_target, pLocal);
 
   const hIn = calcEnthalpyKjKg(inp.t_in, inProps.x);
@@ -1267,6 +1321,15 @@ export function simulateStep(
   }
 
   // Layer 3: 스크린 1·2 기본 산출 + 강풍 텐션 보호 + 천창 인터락 연동 + Layer 2 금지 조합 강제 치환
+  const ppfdTarget =
+    inp.ppfd_target !== undefined && Number.isFinite(inp.ppfd_target)
+      ? Math.round(Math.max(0, Math.min(1800, inp.ppfd_target)))
+      : context?.stageId && context?.periodId
+        ? calcDefaultPpfdTarget(context.stageId, context.periodId)
+        : inp.is_night
+          ? 0
+          : Math.round(Math.max(0, Math.min(1800, inp.dynamic_lsp)) / 10) * 10;
+
   const preScreenPpfdBreakdown = calcNaturalAndTotalPpfd(inp, 0, 0);
   const effectiveInputPpfd = inp.ppfd !== null ? inp.ppfd : preScreenPpfdBreakdown.totalPpfd;
   const highLight =
@@ -1293,7 +1356,10 @@ export function simulateStep(
     screen1Reason = `강풍(W, ${inp.wind_speed.toFixed(1)} m/s) → 진동 방지 최소 텐션(15%) 유지`;
   } else {
     screen1Pct = 0.0;
-    screen1Reason = '차광/한파 조건 미해당 → 완전 개방(0%)';
+    screen1Reason =
+      ppfdTarget > 0 && effectiveInputPpfd < ppfdTarget - 20
+        ? `차광 조건 미해당 · 목표 PPFD(${ppfdTarget} μmol) 확보를 위해 완전 개방(0%)`
+        : '차광/한파 조건 미해당 → 완전 개방(0%)';
   }
 
   let screen2Pct = 0.0;
@@ -1502,7 +1568,30 @@ export function simulateStep(
 
   // 일일 누적광량 DLI (mol/m²/d): 입력값 우선, 미입력 시 실측 PPFD(자연광+보광등) 기준 10시간 환산 추정
   const ppfdBreakdown = calcNaturalAndTotalPpfd(inp, screen1Pct, screen2Pct);
-  const estPpfd = inp.ppfd !== null ? inp.ppfd : ppfdBreakdown.totalPpfd;
+  const estPpfd = Math.round(inp.ppfd !== null ? inp.ppfd : ppfdBreakdown.totalPpfd);
+  const ppfdDelta = estPpfd - ppfdTarget;
+  const ppfdTargetRatioPct =
+    ppfdTarget > 0 ? Math.round((estPpfd / ppfdTarget) * 100) : estPpfd > 0 ? 100 : 100;
+
+  let lightTargetStatus: LightTargetStatus = 'OPTIMAL';
+  let lightJudgmentLabel = '목표 PPFD 최적 충족';
+  if (estPpfd > inp.dynamic_lsp) {
+    lightTargetStatus = 'OVER_LSP';
+    lightJudgmentLabel = `광포화(LSP ${inp.dynamic_lsp}) 초과 (+${estPpfd - inp.dynamic_lsp} · 차광/CO₂ 보정)`;
+  } else if (ppfdTarget === 0 && estPpfd <= 20) {
+    lightTargetStatus = 'NIGHT_STANDBY';
+    lightJudgmentLabel = '야간 광 휴지 (목표 0 μmol)';
+  } else if (ppfdTarget === 0 && estPpfd > 20) {
+    lightTargetStatus = 'NIGHT_SUPPLEMENTAL';
+    lightJudgmentLabel = `야간 보광 가동 (+${estPpfd} μmol)`;
+  } else if (ppfdDelta < -30) {
+    lightTargetStatus = 'DEFICIT';
+    lightJudgmentLabel = `목표 미달 (${ppfdDelta} μmol${!ppfdBreakdown.supplementalOn ? ' · 보광등 권고' : ''})`;
+  } else if (ppfdDelta > 50) {
+    lightTargetStatus = 'OVER_TARGET';
+    lightJudgmentLabel = `목표 충족 (+${ppfdDelta} μmol · LSP 이내)`;
+  }
+
   const envDli =
     inp.dli_daily !== undefined
       ? roundTo(inp.dli_daily, 2)
@@ -1544,6 +1633,7 @@ export function simulateStep(
     boilerOn,
     condensationRisk,
     nightOverHumid,
+    effectivePpfd: estPpfd,
   });
 
   const interlockControlNote: string | null = ventInterlocked
@@ -1764,7 +1854,12 @@ export function simulateStep(
       wind_thresholds: wt,
       wind_caution_cap_pct: windCaution ? wt.windCautionVentCapPct : null,
       ppfd_breakdown: ppfdBreakdown,
-      effective_ppfd: Math.round(estPpfd),
+      effective_ppfd: estPpfd,
+      ppfd_target: ppfdTarget,
+      ppfd_delta: ppfdDelta,
+      ppfd_target_ratio_pct: ppfdTargetRatioPct,
+      light_target_status: lightTargetStatus,
+      light_judgment_label: lightJudgmentLabel,
       advisory_message: advisoryMessage,
     },
     data_dictionary: dataDictionary,
@@ -1817,7 +1912,10 @@ export function evaluateAutoOperatingFlags(
   const pLocal = calcLocalPressureHpa(inp.altitude_m);
   const inProps = calcHumidityRatio(inp.rh_in, inp.t_in, pLocal);
   const outProps = calcHumidityRatio(inp.rh_out, inp.t_out, pLocal);
-  const rhTarget = solveRhFromVpdKpa(inp.t_target, inp.vpd_target);
+  const rhTarget =
+    inp.rh_target !== undefined && Number.isFinite(inp.rh_target)
+      ? Math.max(20.0, Math.min(98.0, inp.rh_target))
+      : solveRhFromVpdKpa(inp.t_target, inp.vpd_target);
   const targetProps = calcHumidityRatio(rhTarget, inp.t_target, pLocal);
 
   const hIn = calcEnthalpyKjKg(inp.t_in, inProps.x);

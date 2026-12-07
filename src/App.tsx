@@ -7,11 +7,15 @@ import {
   OperatingFlagStatusMap,
   PERIODS_9P,
   SCENARIO_PRESETS,
+  STAGE_LSP_FACTORS,
   STAGES_9S,
+  calcDefaultPpfdTarget,
   calcDynamicLsp,
   calcNaturalAndTotalPpfd,
   calcPollenViabilityIndex,
   simulateStep,
+  solveRhFromVpdKpa,
+  solveVpdFromTempRhKpa,
   syncOperatingFlags,
   toggleOperatingFlag,
 } from './engine/enthalpyEngine';
@@ -74,9 +78,16 @@ function withAutoDynamicLsp(
   };
 }
 
-function withAutoSyncedPpfd(inp: EnvInput): EnvInput {
+function withAutoSyncedPpfd(
+  inp: EnvInput,
+  stageId?: string,
+  periodId?: string
+): EnvInput {
   const baseBreakdown = calcNaturalAndTotalPpfd(inp, 0, 0);
-  const prelim = simulateStep({ ...inp, ppfd: baseBreakdown.totalPpfd });
+  const prelim = simulateStep(
+    { ...inp, ppfd: baseBreakdown.totalPpfd },
+    { stageId, periodId }
+  );
   const finalBreakdown = calcNaturalAndTotalPpfd(
     inp,
     prelim.layer3.screen1_pct,
@@ -88,13 +99,43 @@ function withAutoSyncedPpfd(inp: EnvInput): EnvInput {
   };
 }
 
+function syncTargetRhVpd(nextInput: EnvInput, patch: Partial<EnvInput>): EnvInput {
+  if (patch.rh_target !== undefined && patch.vpd_target === undefined) {
+    const clampedRh = Number(Math.max(20, Math.min(98, patch.rh_target)).toFixed(1));
+    const syncedVpd = solveVpdFromTempRhKpa(nextInput.t_target, clampedRh);
+    return {
+      ...nextInput,
+      rh_target: clampedRh,
+      vpd_target: syncedVpd,
+    };
+  }
+  if (patch.vpd_target !== undefined || patch.t_target !== undefined) {
+    const clampedVpd = Number(Math.max(0.2, Math.min(2.5, nextInput.vpd_target)).toFixed(2));
+    const syncedRh = Number(solveRhFromVpdKpa(nextInput.t_target, clampedVpd).toFixed(1));
+    return {
+      ...nextInput,
+      vpd_target: clampedVpd,
+      rh_target: syncedRh,
+    };
+  }
+  return nextInput;
+}
+
 function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
+  const resolvedRhTarget =
+    scenario.input.rh_target ??
+    Number(solveRhFromVpdKpa(scenario.input.t_target, scenario.input.vpd_target).toFixed(1));
+  const resolvedPpfdTarget =
+    scenario.input.ppfd_target ?? calcDefaultPpfdTarget(scenario.stageId, scenario.periodId);
+
   const withDefaults: EnvInput = {
     zone_id: 'Z-TX-01',
     week_no: 14,
     cladding_type: 'venlo_glass',
     supplemental_light_on: false,
     supplemental_light_ppfd: 150,
+    rh_target: resolvedRhTarget,
+    ppfd_target: resolvedPpfdTarget,
     ...scenario.input,
   };
   const withLsp = withAutoDynamicLsp(
@@ -104,7 +145,11 @@ function buildInitialSimState(scenario = DEFAULT_SCENARIO): SimState {
   );
   const isNight = getPeriodIsNight(scenario.periodId);
   const preSynced = syncOperatingFlags(withLsp, isNight, {});
-  const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+  const withPpfd = withAutoSyncedPpfd(
+    preSynced.nextInput,
+    scenario.stageId,
+    scenario.periodId
+  );
   const synced = syncOperatingFlags(withPpfd, isNight, {});
   return {
     activeScenarioId: scenario.id,
@@ -134,10 +179,15 @@ function applyStrategyTargetToInput(
   if (!pt) {
     return withAutoDynamicLsp(inp, stageId, periodId, { customBaseLsp });
   }
+  const stageFactor = STAGE_LSP_FACTORS[stageId] ?? 1.0;
+  const strategyPpfdTarget =
+    Math.round(Math.max(0, Math.min(1800, pt.light_target * stageFactor)) / 10) * 10;
   const nextBaseInput: EnvInput = {
     ...inp,
     t_target: pt.t_target,
     vpd_target: pt.vpd_target,
+    rh_target: pt.rh_target,
+    ppfd_target: strategyPpfdTarget,
     co2_in: pt.co2_target,
   };
   return withAutoDynamicLsp(nextBaseInput, stageId, periodId, {
@@ -225,12 +275,13 @@ export default function App() {
         zoneId: sim.input.zone_id ?? 'Z-TX-01',
         weekNo: sim.input.week_no ?? 14,
         stageId: sim.selectedStageId,
+        periodId: sim.selectedPeriodId,
         tMeanC: pviSummary.tMeanC,
         vpdMaxKpa: pviSummary.vpdMaxKpa,
         pviScore: pviSummary.pviScore,
         highTempHours10d: pviSummary.highTempHours10d,
       }),
-    [sim.input, sim.selectedStageId, pviSummary]
+    [sim.input, sim.selectedStageId, sim.selectedPeriodId, pviSummary]
   );
   const activeTrajectoryPoint = useMemo(
     () => dailyTrajectory.find((p) => p.periodId === sim.selectedPeriodId),
@@ -273,18 +324,24 @@ export default function App() {
     const nextTargetVpd = Number(
       Math.max(0.4, Math.min(1.6, stage.vpd_target + period.vpd_offset)).toFixed(2)
     );
+    const nextTargetRh = Number(
+      solveRhFromVpdKpa(nextTargetTemp, nextTargetVpd).toFixed(1)
+    );
+    const nextTargetPpfd = calcDefaultPpfdTarget(stageId, periodId);
 
     setSim((prev) => {
       const basePatched: EnvInput = {
         ...prev.input,
         t_target: nextTargetTemp,
         vpd_target: nextTargetVpd,
+        rh_target: nextTargetRh,
+        ppfd_target: nextTargetPpfd,
       };
       const patched = strategyLinked
         ? applyStrategyTargetToInput(basePatched, stageId, periodId, activeStrategy, null)
         : withAutoDynamicLsp(basePatched, stageId, periodId, { customBaseLsp: null });
       const preSynced = syncOperatingFlags(patched, period.is_night, prev.flagOverrides);
-      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput, stageId, periodId);
       const synced = syncOperatingFlags(withPpfd, period.is_night, prev.flagOverrides);
       return {
         ...prev,
@@ -317,7 +374,11 @@ export default function App() {
         );
         const isNight = getPeriodIsNight(prev.selectedPeriodId);
         const preSynced = syncOperatingFlags(patched, isNight, prev.flagOverrides);
-        const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+        const withPpfd = withAutoSyncedPpfd(
+          preSynced.nextInput,
+          prev.selectedStageId,
+          prev.selectedPeriodId
+        );
         const synced = syncOperatingFlags(withPpfd, isNight, prev.flagOverrides);
         return {
           ...prev,
@@ -399,10 +460,12 @@ export default function App() {
 
   const handleChangeInput = (patch: Partial<EnvInput>) => {
     setSim((prev) => {
-      const rawMerged: EnvInput = { ...prev.input, ...patch };
+      const rawMerged = syncTargetRhVpd({ ...prev.input, ...patch }, patch);
       const isDirectTargetOverride =
         patch.t_target !== undefined ||
         patch.vpd_target !== undefined ||
+        patch.rh_target !== undefined ||
+        patch.ppfd_target !== undefined ||
         patch.dynamic_lsp !== undefined ||
         patch.co2_in !== undefined;
 
@@ -441,7 +504,13 @@ export default function App() {
       const isNight = getPeriodIsNight(prev.selectedPeriodId);
       const preSynced = syncOperatingFlags(withTargets, isNight, nextOverrides);
       const finalInput =
-        patch.ppfd !== undefined ? preSynced.nextInput : withAutoSyncedPpfd(preSynced.nextInput);
+        patch.ppfd !== undefined
+          ? preSynced.nextInput
+          : withAutoSyncedPpfd(
+              preSynced.nextInput,
+              prev.selectedStageId,
+              prev.selectedPeriodId
+            );
       const synced =
         patch.ppfd !== undefined
           ? preSynced
@@ -477,7 +546,11 @@ export default function App() {
       );
       const isNight = getPeriodIsNight(prev.selectedPeriodId);
       const preSynced = syncOperatingFlags(updatedInput, isNight, prev.flagOverrides);
-      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const withPpfd = withAutoSyncedPpfd(
+        preSynced.nextInput,
+        prev.selectedStageId,
+        prev.selectedPeriodId
+      );
       const synced = syncOperatingFlags(withPpfd, isNight, prev.flagOverrides);
       return {
         ...prev,
@@ -500,7 +573,11 @@ export default function App() {
         flag,
         checked
       );
-      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const withPpfd = withAutoSyncedPpfd(
+        preSynced.nextInput,
+        prev.selectedStageId,
+        prev.selectedPeriodId
+      );
       const synced = syncOperatingFlags(withPpfd, isNight, preSynced.nextOverrides);
       return {
         ...prev,
@@ -514,7 +591,10 @@ export default function App() {
 
   const handleStepMinute = useCallback(() => {
     setSim((prev) => {
-      const stepRes = simulateStep(prev.input);
+      const stepRes = simulateStep(prev.input, {
+        stageId: prev.selectedStageId,
+        periodId: prev.selectedPeriodId,
+      });
       const nextMinute = prev.cycleMinute + 1;
 
       // 1분 주기 물리 응답: 천창·설비 동작에 따른 실내 온습도 점진 변화 및 직전 개도율 갱신
@@ -584,7 +664,11 @@ export default function App() {
           });
       const isNight = getPeriodIsNight(prev.selectedPeriodId);
       const preSynced = syncOperatingFlags(steppedInput, isNight, prev.flagOverrides);
-      const withPpfd = withAutoSyncedPpfd(preSynced.nextInput);
+      const withPpfd = withAutoSyncedPpfd(
+        preSynced.nextInput,
+        prev.selectedStageId,
+        prev.selectedPeriodId
+      );
       const synced = syncOperatingFlags(withPpfd, isNight, prev.flagOverrides);
 
       return {
@@ -615,7 +699,7 @@ export default function App() {
           periodId && PERIODS_9P.some((p) => p.id === periodId)
             ? periodId
             : prev.selectedPeriodId;
-        const merged: EnvInput = { ...prev.input, ...patch };
+        const merged = syncTargetRhVpd({ ...prev.input, ...patch }, patch);
         const withLsp = withAutoDynamicLsp(merged, nextStage, nextPeriod, {
           strategyBaseLsp: strategyLinked
             ? getStrategyBaseLsp(nextStage, nextPeriod, activeStrategy, merged)
@@ -625,7 +709,9 @@ export default function App() {
         const isNight = getPeriodIsNight(nextPeriod);
         const preSynced = syncOperatingFlags(withLsp, isNight, prev.flagOverrides);
         const finalInput =
-          patch.ppfd !== undefined ? preSynced.nextInput : withAutoSyncedPpfd(preSynced.nextInput);
+          patch.ppfd !== undefined
+            ? preSynced.nextInput
+            : withAutoSyncedPpfd(preSynced.nextInput, nextStage, nextPeriod);
         const synced =
           patch.ppfd !== undefined
             ? preSynced
@@ -707,6 +793,9 @@ export default function App() {
           dynamicLspBreakdown={dynamicLspBreakdown}
           ppfdBreakdown={result.report.ppfd_breakdown}
           effectivePpfd={result.report.effective_ppfd}
+          ppfdTarget={result.report.ppfd_target}
+          lightJudgmentLabel={result.report.light_judgment_label}
+          lightTargetStatus={result.report.light_target_status}
           customBaseLsp={sim.customBaseLsp}
           flagStatuses={sim.flagStatuses}
           selectedStageId={sim.selectedStageId}

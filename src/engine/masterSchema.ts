@@ -8,6 +8,7 @@ import {
   STAGES_9S,
   SimulationOutput,
   calcCwsi,
+  calcDefaultPpfdTarget,
   calcEnthalpyKjKg,
   calcHumidityRatio,
   calcLocalPressureHpa,
@@ -392,6 +393,8 @@ export function buildStandardBaselineRow(
     is_raining: false,
     t_target: tTarget,
     vpd_target: vpdTarget,
+    rh_target: rhTarget,
+    ppfd_target: calcDefaultPpfdTarget(stage.id, period.id),
     t_leaf: roundN(tTarget - 0.8, 1),
     ppfd: Math.round(radStd * 1.75),
     dynamic_lsp: Math.round(period.dynamic_lsp * (STAGE_LSP_FACTORS[stage.id] ?? 1.0)),
@@ -413,6 +416,7 @@ export function buildStandardBaselineRow(
     zoneId,
     weekNo: resolvedWeek,
     stageId: stage.id,
+    periodId: period.id,
   });
 
   const inProps = calcHumidityRatio(rhTarget, tTarget, pLocal);
@@ -897,6 +901,10 @@ export function extractEnvPatchFromMasterRecord(
   if (vpdTarget !== undefined && record['st_vpd_mean'] !== undefined && record['vpd_mean'] === undefined) {
     patch.vpd_target = Number(record['st_vpd_mean']);
   }
+  const rhTargetRec = num('rh_target');
+  const ppfdTargetRec = num('ppfd_target');
+  if (rhTargetRec !== undefined) patch.rh_target = rhTargetRec;
+  if (ppfdTargetRec !== undefined) patch.ppfd_target = ppfdTargetRec;
   if (pBandH !== undefined) patch.p_band_h = pBandH;
   if (ventMaxAngle !== undefined) patch.vent_max_angle = ventMaxAngle;
   if (trIndex !== undefined) patch.tr_index = trIndex;

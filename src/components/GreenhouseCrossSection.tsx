@@ -46,7 +46,7 @@ export const GreenhouseCrossSection: React.FC<GreenhouseCrossSectionProps> = ({
         <div className="text-right font-mono text-xs text-slate-600 tabular-nums">
           <div>각도 {report.vent_target_angle.toFixed(1)}° / {input.vent_max_angle}°</div>
           <div className="text-[11px] text-slate-500">
-            {input.is_night ? '야간(보온)' : `일사 ${input.rad} W/m²`} · PPFD {report.effective_ppfd}
+            {input.is_night ? '야간(보온)' : `일사 ${input.rad} W/m²`} · PPFD {report.effective_ppfd}/{report.ppfd_target}
             {report.ppfd_breakdown.supplementalOn ? ` (+보광 ${report.ppfd_breakdown.supplementalPpfd})` : ''}
           </div>
         </div>

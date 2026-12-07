@@ -6,12 +6,14 @@ import {
   EnvInput,
   FlagControlStatus,
   GREENHOUSE_CLADDING_PROFILES,
+  LightTargetStatus,
   OperatingFlagKey,
   OperatingFlagStatusMap,
   PpfdBreakdown,
   SCENARIO_PRESETS,
   STAGES_9S,
   PERIODS_9P,
+  calcDefaultPpfdTarget,
   resolveWindThresholds,
   solveRhFromVpdKpa,
 } from '../engine/enthalpyEngine';
@@ -24,6 +26,9 @@ interface TopControlPanelProps {
   dynamicLspBreakdown: DynamicLspBreakdown;
   ppfdBreakdown: PpfdBreakdown;
   effectivePpfd: number;
+  ppfdTarget: number;
+  lightJudgmentLabel: string;
+  lightTargetStatus: LightTargetStatus;
   customBaseLsp: number | null;
   flagStatuses: OperatingFlagStatusMap;
   selectedStageId: string;
@@ -155,6 +160,9 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
   dynamicLspBreakdown,
   ppfdBreakdown,
   effectivePpfd,
+  ppfdTarget,
+  lightJudgmentLabel,
+  lightTargetStatus,
   customBaseLsp,
   flagStatuses,
   selectedStageId,
@@ -195,6 +203,14 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
     input.supplemental_light_ppfd !== undefined && Number.isFinite(input.supplemental_light_ppfd)
       ? Math.max(0, Math.min(600, Math.round(input.supplemental_light_ppfd)))
       : 150;
+  const resolvedRhTarget =
+    input.rh_target !== undefined && Number.isFinite(input.rh_target)
+      ? Number(Math.max(20, Math.min(98, input.rh_target)).toFixed(1))
+      : Number(solveRhFromVpdKpa(input.t_target, input.vpd_target).toFixed(1));
+  const resolvedPpfdTarget =
+    input.ppfd_target !== undefined && Number.isFinite(input.ppfd_target)
+      ? Math.round(Math.max(0, Math.min(1800, input.ppfd_target)))
+      : ppfdTarget ?? calcDefaultPpfdTarget(selectedStageId, selectedPeriodId);
 
   const handleSelectCladding = (claddingId: CladdingTypeId) => {
     const profile = GREENHOUSE_CLADDING_PROFILES[claddingId];
@@ -406,7 +422,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
           <span>{currentPeriod.label} ({currentPeriod.timeRange})</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono text-slate-700">
-            {input.zone_id ?? 'Z-TX-01'} / W{input.week_no ?? 14} / 목표 {input.t_target.toFixed(1)}°C / VPD {input.vpd_target.toFixed(2)} kPa / LSP {input.dynamic_lsp} μmol
+            {input.zone_id ?? 'Z-TX-01'} / W{input.week_no ?? 14} / 목표 {input.t_target.toFixed(1)}°C · {resolvedRhTarget.toFixed(1)}% · VPD {input.vpd_target.toFixed(2)} kPa · PPFD {resolvedPpfdTarget} / LSP {input.dynamic_lsp} μmol
           </span>
           <span aria-hidden="true">·</span>
           <span className="font-mono text-slate-600">
@@ -706,24 +722,60 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             label="목표 VPD"
             code="vpd_target"
             value={input.vpd_target}
-            min={0.3}
-            max={2.0}
+            min={0.2}
+            max={2.5}
             step={0.05}
             unit="kPa"
             onChange={(v) => onChangeInput({ vpd_target: v })}
           />
+          <SliderControl
+            label="목표 습도"
+            code="rh_target"
+            value={resolvedRhTarget}
+            min={20}
+            max={98}
+            step={0.5}
+            unit="%"
+            onChange={(v) => onChangeInput({ rh_target: v })}
+          />
+          <SliderControl
+            label="목표 PPFD"
+            code="ppfd_target"
+            value={resolvedPpfdTarget}
+            min={0}
+            max={1800}
+            step={10}
+            unit="μmol"
+            onChange={(v) => onChangeInput({ ppfd_target: v })}
+          />
           <div className="bg-slate-50 border border-slate-200 rounded px-2.5 py-2 space-y-1 text-[11px]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">산출 목표 상대습도</span>
-              <span className="font-mono font-bold text-slate-900 tabular-nums">
-                {solveRhFromVpdKpa(input.t_target, input.vpd_target).toFixed(1)}%
+              <span className="text-slate-500">적용 기준 · 습도/VPD</span>
+              <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                {selectedStageId}·{selectedPeriodId} · {resolvedRhTarget.toFixed(1)}% / {input.vpd_target.toFixed(2)} kPa
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500">적용 생육·시간대</span>
-              <span className="font-mono font-semibold text-slate-700 tabular-nums">
-                {selectedStageId} · {selectedPeriodId}
+              <span className="text-slate-500">실측 / 목표 PPFD</span>
+              <span
+                className={`font-mono font-bold tabular-nums ${
+                  lightTargetStatus === 'OVER_LSP'
+                    ? 'text-amber-700'
+                    : lightTargetStatus === 'DEFICIT'
+                      ? 'text-rose-700'
+                      : 'text-emerald-700'
+                }`}
+              >
+                {effectivePpfd.toLocaleString()} / {resolvedPpfdTarget.toLocaleString()} μmol
+                {resolvedPpfdTarget > 0
+                  ? ` (${Math.round((effectivePpfd / resolvedPpfdTarget) * 100)}%)`
+                  : ''}
               </span>
+            </div>
+            <div className="text-[10.5px] font-medium text-slate-600 pt-0.5 border-t border-slate-200/80 truncate" title={lightJudgmentLabel}>
+              {resolvedPpfdTarget > input.dynamic_lsp
+                ? `주의: 목표 PPFD(${resolvedPpfdTarget}) > 동적 LSP(${input.dynamic_lsp})`
+                : lightJudgmentLabel}
             </div>
           </div>
         </div>
@@ -807,7 +859,7 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
             {input.dynamic_lsp.toLocaleString()} μmol/m²/s
           </span>
           <span className="text-[11px] text-slate-500 whitespace-nowrap">
-            · 실측 PPFD <strong className="font-mono text-slate-800">{effectivePpfd.toLocaleString()}</strong> ({Math.round((effectivePpfd / Math.max(1, input.dynamic_lsp)) * 100)}%
+            · 실측 PPFD <strong className="font-mono text-slate-800">{effectivePpfd.toLocaleString()}</strong> / 목표 <strong className="font-mono text-slate-800">{resolvedPpfdTarget.toLocaleString()}</strong> (LSP {Math.round((effectivePpfd / Math.max(1, input.dynamic_lsp)) * 100)}%
             {suppLightOn ? ` · 보광 +${ppfdBreakdown.supplementalPpfd}` : ''}) · {dynamicLspBreakdown.baseSourceLabel}
           </span>
         </div>

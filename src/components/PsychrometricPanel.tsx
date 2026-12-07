@@ -1001,29 +1001,41 @@ export const PsychrometricPanel: React.FC<PsychrometricPanelProps> = ({
         );
       })()}
 
-      {/* 광환경 · 실측 PPFD / 동적 광포화점(LSP) 연동 요약 */}
+      {/* 광환경 · 실측 PPFD / 목표 PPFD / 동적 광포화점(LSP) 연동 요약 */}
       {(() => {
         const ppfdVal = result.report.effective_ppfd;
+        const ppfdTarget = result.report.ppfd_target;
         const satPct = Math.round((ppfdVal / Math.max(1, input.dynamic_lsp)) * 100);
         const pb = result.report.ppfd_breakdown;
+        const statusTone =
+          result.report.light_target_status === 'OVER_LSP'
+            ? 'text-amber-700'
+            : result.report.light_target_status === 'DEFICIT'
+              ? 'text-rose-700'
+              : 'text-emerald-700';
         return (
-          <div className="border border-slate-200 bg-slate-50/75 rounded-md px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10.5px]">
-            <div className="flex flex-wrap items-center gap-1.5 text-slate-700">
-              <span className="font-bold text-slate-900">광환경 · PPFD</span>
-              <span className="font-mono font-bold text-blue-700 tabular-nums">
-                {ppfdVal.toLocaleString()} μmol
-              </span>
-              <span className="font-mono text-slate-500 tabular-nums">
-                (자연광 {pb.naturalPpfd}
-                {pb.supplementalOn ? ` + 보광 ${pb.supplementalPpfd}` : ''})
-              </span>
+          <div className="border border-slate-200 bg-slate-50/75 rounded-md px-2.5 py-1.5 space-y-0.5 text-[10.5px]">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-center gap-1.5 text-slate-700">
+                <span className="font-bold text-slate-900">광환경 · PPFD</span>
+                <span className="font-mono font-bold text-blue-700 tabular-nums">
+                  {ppfdVal.toLocaleString()} / 목표 {ppfdTarget.toLocaleString()} μmol
+                </span>
+                <span className="font-mono text-slate-500 tabular-nums">
+                  (자연 {pb.naturalPpfd}
+                  {pb.supplementalOn ? ` + 보광 ${pb.supplementalPpfd}` : ''})
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-slate-600">
+                <span>
+                  LSP {input.dynamic_lsp.toLocaleString()} ({satPct}%)
+                </span>
+                <span>·</span>
+                <span>DLI {result.data_dictionary.dli_daily.toFixed(1)} mol</span>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-slate-600">
-              <span>
-                LSP {input.dynamic_lsp.toLocaleString()} ({satPct}%)
-              </span>
-              <span>·</span>
-              <span>DLI {result.data_dictionary.dli_daily.toFixed(1)} mol</span>
+            <div className={`text-[10px] font-medium ${statusTone}`}>
+              광 판정: {result.report.light_judgment_label}
             </div>
           </div>
         );
