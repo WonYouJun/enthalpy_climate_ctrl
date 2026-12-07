@@ -16,6 +16,7 @@ import {
 } from '../engine/enthalpyEngine';
 import { DailyStrategyConfig, NightRhSafetyStatus } from '../engine/dailyStrategy';
 import { DailyStrategySection } from './DailyStrategySection';
+import { CladdingWindHelpButton } from './CladdingWindHelpButton';
 
 interface TopControlPanelProps {
   input: EnvInput;
@@ -288,9 +289,12 @@ export const TopControlPanel: React.FC<TopControlPanelProps> = ({
 
           {/* 온실 피복재 선택 */}
           <div className="flex flex-col gap-0.5">
-            <label htmlFor="cladding-type-select" className="text-[11px] text-slate-500">
-              온실 피복재
-            </label>
+            <div className="flex items-center gap-1">
+              <label htmlFor="cladding-type-select" className="text-[11px] text-slate-500">
+                온실 피복재
+              </label>
+              <CladdingWindHelpButton selectedCladdingId={wt.id} />
+            </div>
             <select
               id="cladding-type-select"
               value={wt.id}
