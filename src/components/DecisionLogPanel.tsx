@@ -232,7 +232,7 @@ export const DecisionLogPanel: React.FC<DecisionLogPanelProps> = ({
           <div className="text-[11px] text-rose-800 space-y-0.5 pl-5">
             {input.is_raining && (
               <div>
-                • 강우(R) 최우선 가드 → 천창 개도 상한 0.0% 긴급 전폐(Rate Limit 무시 즉시 폐쇄) 및 기계식 제습 연동
+                • 강우(R) 최우선 가드 → 천창 개도 상한 0.0% 긴급 전폐(Rate Limit 무시 즉시 폐쇄 · 난방/제습 설비 구동은 독립 유지)
               </div>
             )}
             {layer1.high_wind && (

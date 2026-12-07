@@ -764,12 +764,14 @@ export function resolveCirculationFanState(params: {
   } = params;
 
   const highTempDryStress =
-    vpdKpa > Math.max(1.5, inp.vpd_target + 0.35) ||
-    (vpdKpa > 1.35 && inp.t_in >= 28.0 && !condensationRisk);
+    inp.t_in >= 24.0 &&
+    !boilerOn &&
+    (vpdKpa > Math.max(1.5, inp.vpd_target + 0.35) ||
+      (vpdKpa > 1.35 && inp.t_in >= 28.0 && !condensationRisk));
 
   const wideVentActive = finalVentPct >= 35.0;
   const forcedExhaustCollision =
-    heatPumpOn && !condensationRisk && inp.rh_in < 75.0 && finalVentPct >= 15.0;
+    heatPumpOn && !boilerOn && !condensationRisk && inp.rh_in < 75.0 && finalVentPct >= 15.0;
 
   // 1) OFF 우선조건: 고온·건조 조건(위조·팁번 예방)
   if (highTempDryStress) {
@@ -797,7 +799,16 @@ export function resolveCirculationFanState(params: {
     };
   }
 
-  // 3) ON 조건: 고습·결로 우려
+  // 3) ON 조건: 난방 + 고습·결로 복합 연동 (난방 온열 분포 + 결로 예방 동시 강조)
+  if (boilerOn && (condensationRisk || nightOverHumid || inp.rh_in >= 82.0 || inp.latent_excess)) {
+    return {
+      on: true,
+      modeLabel: 'ON (난방·결로 순환)',
+      reason: `온수 난방·결로 방어 연동(RH ${inp.rh_in.toFixed(0)}%) → 온열 균일 분포 및 엽면 결로 예방 가동`,
+    };
+  }
+
+  // 4) ON 조건: 고습·결로 우려
   if (condensationRisk || nightOverHumid || inp.rh_in >= 82.0 || inp.latent_excess) {
     const humCause = condensationRisk
       ? `결로 위험(RH ${inp.rh_in.toFixed(0)}%)`
@@ -809,7 +820,7 @@ export function resolveCirculationFanState(params: {
     };
   }
 
-  // 4) ON 조건: 난방·제습 설비 연동
+  // 5) ON 조건: 난방·제습 설비 연동
   if (boilerOn || modeCode === 'Mode C' || (heatPumpOn && (inp.rh_in >= 75.0 || finalVentPct < 15.0))) {
     const equipLabel = boilerOn
       ? '온수 난방 가동'
@@ -819,7 +830,7 @@ export function resolveCirculationFanState(params: {
     return {
       on: true,
       modeLabel: 'ON (난방·제습 균일화)',
-      reason: `${equipLabel} 연동 → 실내 온·습도 편차 완화 및 결로 예방 순환 가동`,
+      reason: `${equipLabel} 연동 → 실내 온·습도 편차 완화 및 온열 균일 순환 가동`,
     };
   }
 
@@ -927,8 +938,14 @@ export function simulateStep(
   }
 
   // 야간 과습(x_in > x_target 또는 latent_excess) 시 Mode D 밀폐 차단 -> Mode C 제습 난방 분기
+  // 강우(R)는 천창 0% 폐쇄 인터락으로만 제한하며, 저온·난방 부족(needHeating) 시 난방 구동을 차단하지 않는다.
   const nightOverHumid = inp.is_night && (inProps.x > targetProps.x || inp.latent_excess);
-  const needCoolingOrDehum = inp.t_in > inp.t_target || inProps.x > targetProps.x;
+  const needHeating =
+    inp.t_in < inp.t_target - 0.5 ||
+    (inp.t_in < inp.t_target && deltaH > 0) ||
+    (tLeaf < inp.t_target - 1.5 && deltaH > 0);
+  const needCoolingOrDehum =
+    !needHeating && (inp.t_in > inp.t_target || inProps.x > targetProps.x);
   const mechCoolAllowed = Boolean(inp.hvac_cooling_active || inp.allow_mechanical_cooling);
 
   let mode = '';
@@ -937,17 +954,37 @@ export function simulateStep(
   let boilerOn = false;
   let modeReason = '';
 
-  if (condensationRisk || (inp.t_in < inp.t_target && inProps.x > targetProps.x) || nightOverHumid) {
+  if (
+    condensationRisk ||
+    (inp.t_in < inp.t_target && (inProps.x > targetProps.x || inp.latent_excess)) ||
+    nightOverHumid
+  ) {
     mode = 'Mode C (저온·고습 제습 난방)';
     modeCode = 'Mode C';
-    // 강우 중이거나 외기가 더 다습(x_out >= x_in)하면 천창 배습 불가 → 히트펌프 제습 가동
+    // 강우 중이거나 외기가 더 다습(x_out >= x_in)하면 천창 배습 불가 → 히트펌프 제습 가동 (난방은 강우와 무관하게 가동)
     heatPumpOn = inp.is_raining || !canDehumidify;
     boilerOn = true;
     modeReason = condensationRisk
-      ? `결로 위험(여유 ${roundTo(dewMarginC, 2)}°C < 1.5°C) → 온수 가온 + ${!inp.is_raining && canDehumidify ? '외기 건조 미세 배습(5%)' : '기계(히트펌프) 제습'}`
+      ? `결로 위험(여유 ${roundTo(dewMarginC, 2)}°C < 1.5°C) → 온수 난방 가온 + ${!inp.is_raining && canDehumidify ? '외기 건조 미세 배습(5%)' : '기계(히트펌프) 제습'}`
       : nightOverHumid
-        ? `야간 과습(x_in > x_target 또는 잠열 초과) → Mode D 밀폐 차단, Mode C 전환(${!inp.is_raining && canDehumidify ? '미세 배습' : '히트펌프 제습'} + 보온)`
+        ? `야간 과습(x_in > x_target 또는 잠열 초과) → Mode D 밀폐 차단, Mode C 전환(${!inp.is_raining && canDehumidify ? '미세 배습' : '히트펌프 제습'} + 보온 난방)`
         : `저온(t_in < t_target)·과습 → 온수 난방 + ${!inp.is_raining && canDehumidify ? '천창 미세 개방(5%)' : '히트펌프 제습'}`;
+  } else if (needHeating && inp.is_night) {
+    mode = 'Mode D (야간 보온·난방 가온)';
+    modeCode = 'Mode D';
+    heatPumpOn = false;
+    boilerOn = true;
+    modeReason = inp.is_raining
+      ? `강우(R) 천창 0% 폐쇄 유지(난방 차단 분리) · 야간 저온 난방 요구(t_in ${inp.t_in.toFixed(1)}°C < 목표 ${inp.t_target.toFixed(1)}°C, Δh ${deltaH >= 0 ? '+' : ''}${roundTo(deltaH, 1)} kJ/kg) → 온수 난방 + 순환팬 가동`
+      : `야간 저온 난방 요구(t_in ${inp.t_in.toFixed(1)}°C < 목표 ${inp.t_target.toFixed(1)}°C, 엽온 ${tLeaf.toFixed(1)}°C) → 천창 0% 밀폐 + 온수 난방 가온`;
+  } else if (needHeating) {
+    mode = 'Mode C (저온 보온·난방 가온)';
+    modeCode = 'Mode C';
+    heatPumpOn = false;
+    boilerOn = true;
+    modeReason = inp.is_raining
+      ? `강우(R) 천창 0% 폐쇄 유지(난방 차단 분리) · 저온 난방 요구(t_in ${inp.t_in.toFixed(1)}°C < 목표 ${inp.t_target.toFixed(1)}°C, 엽온 ${tLeaf.toFixed(1)}°C, Δh +${roundTo(Math.max(0, deltaH), 1)} kJ/kg) → 온수 난방 + 순환팬 가동`
+      : `저온·열 부족(t_in ${inp.t_in.toFixed(1)}°C < 목표 ${inp.t_target.toFixed(1)}°C, 엽온 ${tLeaf.toFixed(1)}°C, Δh +${roundTo(Math.max(0, deltaH), 1)} kJ/kg) → 온수 난방 + 순환팬 가동`;
   } else if (inp.is_night) {
     mode = 'Mode D (야간 보온·에너지 보존)';
     modeCode = 'Mode D';
@@ -960,10 +997,10 @@ export function simulateStep(
     heatPumpOn = false;
     boilerOn = false;
     modeReason = `안전 기상(!R/!W) · h_out(${roundTo(hOut.total, 1)}) < h_in(${roundTo(hIn.total, 1)}) · x_out < x_in 충족 → 히트펌프 OFF, 천창 자연환기`;
-  } else {
+  } else if (needCoolingOrDehum) {
     mode = 'Mode B (고온다습/Muggy 공조 냉방·응축 제습)';
     modeCode = 'Mode B';
-    heatPumpOn = needCoolingOrDehum && mechCoolAllowed;
+    heatPumpOn = mechCoolAllowed;
     boilerOn = false;
     modeReason = inp.is_raining
       ? `강우(R) 인터락 천창 0% 전폐 → 자연환기 불가, ${heatPumpOn ? '기계 냉방·응축 제습 가동' : '대기(기계냉방 비허용)'}`
@@ -971,7 +1008,15 @@ export function simulateStep(
         ? `강풍(W) 인터락 자연환기 제한 → ${heatPumpOn ? '기계 냉방·응축 제습 전환' : '대기(기계냉방 비허용)'}`
         : !enthalpyFavorable || !canDehumidify
           ? `외기 불리(${!enthalpyFavorable ? 'h_out ≥ h_in' : 'x_out ≥ x_in'}) → 천창 0~5% 최소 유지 + ${heatPumpOn ? '기계 냉방·응축 제습' : '자연환기·차광 우선(칠러 보류)'}`
-          : '실내 목표 균형 구간 → 대기/최소 환기 유지';
+          : '고온·과습 대응 대기/최소 환기 유지';
+  } else {
+    mode = 'Mode D (목표 균형 · 보온 대기)';
+    modeCode = 'Mode D';
+    heatPumpOn = false;
+    boilerOn = false;
+    modeReason = inp.is_raining
+      ? '강우(R) 천창 0% 전폐 유지 · 실내 온습도 목표 균형 구간(난방·냉방 대기)'
+      : '실내 온습도 목표 균형 구간 → 난방·냉방 대기(Standby)';
   }
 
   // Layer 3: 스크린 1·2 기본 산출 + 강풍 텐션 보호 + Layer 2 금지 조합 강제 치환(Inhibit & Promote/Demote)
@@ -1119,7 +1164,10 @@ export function simulateStep(
 
   let actuatorPriority = 2;
   let actuatorPriorityLabel = '2순위: 천창 자연환기 (Free Cooling)';
-  if (heatPumpOn || inp.hvac_cooling_active) {
+  if (heatPumpOn && boilerOn) {
+    actuatorPriority = 5;
+    actuatorPriorityLabel = '5순위: 온수 난방 + 히트펌프 제습 (저온·강우/다습 대응)';
+  } else if (heatPumpOn || (inp.hvac_cooling_active && needCoolingOrDehum)) {
     actuatorPriority = 5;
     actuatorPriorityLabel = '5순위: 기계식 냉방/제습 (최후 수단)';
   } else if (fogActive) {
@@ -1127,7 +1175,12 @@ export function simulateStep(
     actuatorPriorityLabel = '4순위: 고압 포그 등엔탈피 단열냉각';
   } else if (screen2Pct > 0 && screen1Pct === 0) {
     actuatorPriority = 3;
-    actuatorPriorityLabel = '3순위: 스크린 2 산광·보온 및 Micro-gap';
+    actuatorPriorityLabel = boilerOn
+      ? '3순위: 스크린 2 보온 + 온수 난방 가온'
+      : '3순위: 스크린 2 산광·보온 및 Micro-gap';
+  } else if (boilerOn) {
+    actuatorPriority = 3;
+    actuatorPriorityLabel = '3순위: 온수 난방 가온 · 순환팬 균일 순환';
   } else if (screen1Pct > 0) {
     actuatorPriority = 1;
     actuatorPriorityLabel = '1순위: 스크린 1 복사열 사전 차단 (Passive First)';

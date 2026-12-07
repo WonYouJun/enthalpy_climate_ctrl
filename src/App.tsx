@@ -502,12 +502,15 @@ export default function App() {
       if (stepRes.layer2.mode_code === 'Mode A') {
         dt = (prev.input.t_out - prev.input.t_in) * 0.08 * ventRatio;
         drh = (prev.input.rh_out - prev.input.rh_in) * 0.08 * ventRatio;
+      } else if (stepRes.layer2.boiler_on && stepRes.layer2.heat_pump_on) {
+        dt = prev.input.t_in < prev.input.t_target ? 0.25 : 0.05;
+        drh = -1.5;
+      } else if (stepRes.layer2.boiler_on) {
+        dt = 0.35;
+        drh = -0.8;
       } else if (stepRes.layer2.heat_pump_on) {
         dt = -0.35;
         drh = -1.2;
-      } else if (stepRes.layer2.boiler_on) {
-        dt = 0.3;
-        drh = -0.8;
       }
 
       if (stepRes.report.fog_active) {
